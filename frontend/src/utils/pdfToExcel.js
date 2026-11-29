@@ -702,23 +702,25 @@ function layout(ws, pages) {
       const fontSize = Math.min(Math.max(Math.round(b.size), 8), 22)
       const h = Math.max(b.size * 1.4, fontSize * 1.4, 16)
       ws.getRow(row).height = h
+      const nCols = edges.length - 1
+      const isTopBanner = row === 1 && nCols > 1 && b.segs[0].w >= W * 0.25 && b.segs.length <= 2
       let minCol = 0
-      for (const s of b.segs) {
-        let colIdx = Math.max(findIdx(edges, b.segs.length > 1 ? s.x + s.w / 2 : s.x), minCol)
-        while (ws.getCell(row, colIdx + 1).value != null) colIdx++
+      b.segs.forEach((s, si) => {
+        let colIdx = isTopBanner ? (si === 0 ? 0 : nCols - 1) : Math.max(findIdx(edges, b.segs.length > 1 ? s.x + s.w / 2 : s.x), minCol)
+        while (!isTopBanner && ws.getCell(row, colIdx + 1).value != null) colIdx++
         minCol = colIdx + 1
         let c = ws.getCell(row, colIdx + 1)
         const n = parseNum(s.text)
-        const colL = edges[colIdx] ?? s.x, colR = edges[colIdx + 1] ?? (s.x + s.w), cw = colR - colL
-        const lp = s.x - colL, rp = colR - (s.x + s.w)
         const isPageCentered = b.segs.length === 1 && Math.abs(s.x - (W - (s.x + s.w))) < 40 && s.x > 25
-        const isColCentered = lp > 3 && rp > 3 && Math.abs(lp - rp) < cw * 0.25
-        const align = isPageCentered || isColCentered ? 'center' : n ? 'right' : 'left'
-        if (isPageCentered && edges.length > 2) {
-          try {
-            ws.mergeCells(row, 1, row, edges.length - 1)
-            c = ws.getCell(row, 1)
-          } catch (_) {}
+        let mEnd = colIdx + 1
+        if ((isTopBanner && si === 0) || isPageCentered) {
+          mEnd = isTopBanner && b.segs.length === 2 ? nCols - 1 : nCols
+          if (mEnd > 1) {
+            try {
+              ws.mergeCells(row, 1, row, mEnd)
+              c = ws.getCell(row, 1)
+            } catch (_) {}
+          }
         }
         c.value = n ? n.v : s.text
         if (n) c.numFmt = numFmt(n)
@@ -727,9 +729,14 @@ function layout(ws, pages) {
         const tc = s.items.find((i) => i.color)?.color
         const fontColor = s.fill && lum(s.fill) < 0.4 ? { color: { argb: 'FFFFFFFF' } } : tc && (!s.fill || lum(tc) < 0.9) ? { color: { argb: argb(tc) } } : {}
         c.font = { name: fontName(s.items[0].font), size: fontSize, bold: isBold, italic: s.items.some((i) => i.italic), ...fontColor }
-        if (s.fill) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(s.fill) } }
-        c.alignment = { vertical: 'middle', horizontal: align }
-      }
+        if (s.fill) {
+          const fillSpec = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(s.fill) } }
+          for (let mc = (isTopBanner && si === 0) || isPageCentered ? 1 : colIdx + 1; mc <= mEnd; mc++) {
+            ws.getCell(row, mc).fill = fillSpec
+          }
+        }
+        c.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+      })
       row++; prevBottom = b.top + h
       continue
     }
@@ -750,10 +757,7 @@ function layout(ws, pages) {
       if (tx) {
         m.value = n ? n.v : tx.text
         if (n) { m.numFmt = numFmt(n); if (c1 === c0) (numCols[c0] ||= []).push({ cell: m, n }) }
-        const lp = tx.l - k.l, rp = k.r - tx.r
-        const isCentered = (lp > 3 && Math.abs(lp - rp) < Math.max(cw * 0.25, 12)) || (k.r0 === 0 && !n)
-        const h = isCentered ? 'center' : tx.lines > 1 ? 'left' : rp < lp - 3 ? 'right' : lp < rp - 3 ? 'left' : n ? 'right' : 'left'
-        m.alignment = { vertical: 'middle', horizontal: h, wrapText: true }
+        m.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
         const nonSpaceItems = k.items ? k.items.filter(i => i.str.trim()) : []
         const isBold = nonSpaceItems.length > 0 && nonSpaceItems.some(i => i.bold)
         const f = k.items.find((i) => i.size === size) || k.items[0]
@@ -794,7 +798,7 @@ function layout(ws, pages) {
     if (list.length >= 2 && maxDec >= 1) list.forEach(({ cell, n }) => { if (n.dec < maxDec) cell.numFmt = numFmt(n, maxDec) })
   }
 
-  // Auto-fit column widths to prevent ###### while avoiding overly wide columns
+  // Auto-fit column widths strictly to longest single-cell value
   ws.columns.forEach((col) => {
     let maxLen = 0
     col.eachCell({ includeEmpty: false }, (cell, rowNum) => {
@@ -804,7 +808,9 @@ function layout(ws, pages) {
         if (!spansMultipleCols) {
           let str = ''
           if (typeof cell.value === 'number') {
-            str = (cell.numFmt && /[$€£₹]/.test(cell.numFmt) ? '$' : '') + cell.value.toLocaleString('en-US', { minimumFractionDigits: 2 })
+            const decMatch = cell.numFmt && cell.numFmt.match(/\.([0#]+)/)
+            const dec = decMatch ? decMatch[1].length : 0
+            str = (cell.numFmt && /[$€£₹]/.test(cell.numFmt) ? '$' : '') + cell.value.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })
           } else if (cell.value != null) {
             str = String(cell.value)
           }
@@ -815,11 +821,7 @@ function layout(ws, pages) {
         }
       }
     })
-    if (maxLen > 0) {
-      col.width = Math.min(Math.max(maxLen + 8, col.width || 0, 14), 60)
-    } else {
-      col.width = Math.max(col.width || 0, 14)
-    }
+    col.width = maxLen > 0 ? Math.min(Math.max(maxLen + 2, 6), 50) : 8
   })
 }
 
