@@ -397,7 +397,7 @@ const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i)
 
 // ───────────────────────── 4. TEXT ─────────────────────────
 function dropRedacted(items, rects, W) {
-  const dark = rects.filter((r) => lum(r.col) < CFG.REDACT_LUM && r.x1 - r.x0 < W * 0.4)
+  const dark = rects.filter((r) => lum(r.col) < 0.05 && r.x1 - r.x0 < W * 0.35)
   if (!dark.length || !items.length) return items
   const kept = items.filter((it) => {
     if (it.color && lum(it.color) > 0.5) return true // white/light text on dark header is not redacted
@@ -546,7 +546,7 @@ async function pageToBlocks(page, opts, boldFonts, onProgress, pageNum, totalPag
   const ex = await extractPage(page, boldFonts)
   let rawCount = ex.items.length
   let items = opts.dropRedacted === false ? ex.items : dropRedacted(ex.items, ex.rects, ex.W)
-  if (opts.useOcr && (items.length === 0 || ex.hasImages)) {
+  if (opts.useOcr && items.length < 5) {
     const ocrItems = await ocrPageItems(page, onProgress, pageNum, totalPages)
     if (items.length === 0) {
       items = ocrItems
@@ -653,7 +653,19 @@ function layout(ws, pages) {
       ws.getRow(row).height = h
       for (const s of b.segs) {
         const colIdx = findIdx(edges, s.x)
-        const c = ws.getCell(row, colIdx + 1), n = parseNum(s.text)
+        let c = ws.getCell(row, colIdx + 1)
+        const n = parseNum(s.text)
+        const colL = edges[colIdx], colR = edges[colIdx + 1], cw = colR - colL
+        const lp = s.x - colL, rp = colR - (s.x + s.w)
+        const isPageCentered = b.segs.length === 1 && Math.abs(s.x - (W - (s.x + s.w))) < 40 && s.x > 25
+        const isColCentered = lp > 3 && rp > 3 && Math.abs(lp - rp) < cw * 0.25
+        const align = isPageCentered || isColCentered ? 'center' : n ? 'right' : 'left'
+        if (isPageCentered && edges.length > 2) {
+          try {
+            ws.mergeCells(row, 1, row, edges.length - 1)
+            c = ws.getCell(row, 1)
+          } catch (_) {}
+        }
         c.value = n ? n.v : s.text
         if (n) c.numFmt = numFmt(n)
         const nonSpaceItems = s.items.filter(i => i.str.trim())
@@ -662,9 +674,6 @@ function layout(ws, pages) {
         const fontColor = s.fill && lum(s.fill) < 0.4 ? { color: { argb: 'FFFFFFFF' } } : tc && (!s.fill || lum(tc) < 0.9) ? { color: { argb: argb(tc) } } : {}
         c.font = { name: fontName(s.items[0].font), size: fontSize, bold: isBold, italic: s.items.some((i) => i.italic), ...fontColor }
         if (s.fill) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(s.fill) } }
-        const colL = edges[colIdx], colR = edges[colIdx + 1], cw = colR - colL
-        const lp = s.x - colL, rp = colR - (s.x + s.w)
-        const align = lp > 3 && rp > 3 && Math.abs(lp - rp) < cw * 0.15 ? 'center' : n ? 'right' : 'left'
         c.alignment = { vertical: 'middle', horizontal: align }
       }
       row++; prevBottom = b.top + h
@@ -688,8 +697,9 @@ function layout(ws, pages) {
         m.value = n ? n.v : tx.text
         if (n) { m.numFmt = numFmt(n); if (c1 === c0) (numCols[c0] ||= []).push({ cell: m, n }) }
         const lp = tx.l - k.l, rp = k.r - tx.r
-        const h = lp > 3 && Math.abs(lp - rp) < cw * 0.12 ? 'center' : tx.lines > 1 ? 'left' : rp < lp - 3 ? 'right' : lp < rp - 3 ? 'left' : n ? 'right' : 'left'
-        m.alignment = { vertical: 'top', horizontal: h, wrapText: true }
+        const isCentered = (lp > 3 && Math.abs(lp - rp) < Math.max(cw * 0.25, 12)) || (k.r0 === 0 && !n)
+        const h = isCentered ? 'center' : tx.lines > 1 ? 'left' : rp < lp - 3 ? 'right' : lp < rp - 3 ? 'left' : n ? 'right' : 'left'
+        m.alignment = { vertical: 'middle', horizontal: h, wrapText: true }
         const nonSpaceItems = k.items ? k.items.filter(i => i.str.trim()) : []
         const isBold = nonSpaceItems.length > 0 && nonSpaceItems.some(i => i.bold)
         const f = k.items.find((i) => i.size === size) || k.items[0]
@@ -752,9 +762,9 @@ function layout(ws, pages) {
       }
     })
     if (maxLen > 0) {
-      col.width = Math.min(Math.max(maxLen + 5, col.width || 0, 8), 55)
+      col.width = Math.min(Math.max(maxLen + 8, col.width || 0, 14), 60)
     } else {
-      col.width = Math.max(col.width || 0, 8)
+      col.width = Math.max(col.width || 0, 14)
     }
   })
 }
