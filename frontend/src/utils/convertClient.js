@@ -1899,7 +1899,10 @@ export async function xlsxToPdf(file, onProgress) {
               range.selectNodeContents(node)
               const r = range.getBoundingClientRect()
               if (r.width <= 0 || r.height <= 0) continue
-              const fs = parseFloat(getComputedStyle(node.parentElement).fontSize) || 11
+              const cs = getComputedStyle(node.parentElement)
+              const fs = parseFloat(cs.fontSize) || 11
+              const isBold = cs.fontWeight === 'bold' || parseInt(cs.fontWeight, 10) >= 600
+              jspdf.setFont('helvetica', isBold ? 'bold' : 'normal')
               jspdf.setFontSize(Math.max(4, Math.min(fs * sy * 2.83465, 24)))
               jspdf.text(txt, (r.left - hostRect.left) * sx, (r.bottom - hostRect.top) * sy, { renderingMode: 'invisible', baseline: 'bottom' })
             }

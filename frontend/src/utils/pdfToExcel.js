@@ -560,6 +560,24 @@ async function pageToBlocks(page, opts, boldFonts, onProgress, pageNum, totalPag
     }
     rawCount = items.length
   }
+  // Sample pixel fill & text color for native items on image-backed pages without vector rects
+  if (typeof document !== 'undefined' && ex.hasImages && ex.rects.length === 0 && items.some((it) => !it.fill && !it.color)) {
+    const sc = Math.min(2.0, 1800 / Math.max(ex.W, ex.H, 1))
+    const vp = page.getViewport({ scale: sc })
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.floor(vp.width)
+    canvas.height = Math.floor(vp.height)
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    await page.render({ canvasContext: ctx, viewport: vp }).promise
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    canvas.width = 0; canvas.height = 0
+    for (const it of items) {
+      if (it.fill && it.color) continue
+      const { fill, color } = sampleBoxColors(imgData, it.x * sc, it.top * sc, (it.x + Math.max(it.w, 4)) * sc, it.bot * sc)
+      if (!it.fill && fill) it.fill = fill
+      if (!it.color && color) it.color = color
+    }
+  }
   const tables = findTables(ex.hLines, ex.vLines)
 
   // assign items to tables
