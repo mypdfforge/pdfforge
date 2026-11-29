@@ -8,10 +8,11 @@ import {
 } from '../src/utils/pdfaEngine.js'
 
 describe('pdfaEngine', () => {
-  it('rewrites CMYK k/K operators to sRGB rg/RG without touching text strings', () => {
-    const input = '0 1 1 0 k 0 0 0 1 K (0 1 1 0 k) Tj'
+  it('rewrites CMYK k/K operators to sRGB rg/RG without touching text strings or /Name tokens', () => {
+    const input = 'q /GS0 gs /F1 12 Tf 0 1 1 0 k 0 0 0 1 K (0 1 1 0 k) Tj Q'
     const { text, changed } = rewriteCmykOperators(input)
     expect(changed).toBe(true)
+    expect(text).toContain('/GS0 gs')
     expect(text).toContain('1 0 0 rg')
     expect(text).toContain('0 0 0 RG')
     expect(text).toContain('(0 1 1 0 k) Tj')

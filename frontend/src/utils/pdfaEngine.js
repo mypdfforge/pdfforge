@@ -110,6 +110,7 @@ export function buildPdfA2bXmp({ title, author, subject, creatorTool, producer, 
  * Skips literal `(...)` and hex `<...>` strings so text payloads are untouched.
  */
 export function rewriteCmykOperators(streamText) {
+  if (!/\b[kK]\b/.test(streamText)) return { text: streamText, changed: false }
   const out = []
   const stack = []
   let changed = false
@@ -157,8 +158,17 @@ export function rewriteCmykOperators(streamText) {
       i += len
       continue
     }
+    if (ch === '/') {
+      flushStack()
+      let j = i + 1
+      while (j < n && streamText[j] > ' ' && !'()<>[]/%'.includes(streamText[j])) j++
+      out.push(streamText.slice(i, j))
+      i = j
+      continue
+    }
     let j = i
     while (j < n && streamText[j] > ' ' && !'()<>[]/%'.includes(streamText[j])) j++
+    if (j === i) { flushStack(); out.push(streamText[i++]); continue }
     const tok = streamText.slice(i, j)
     i = j
 
@@ -492,12 +502,9 @@ function cleanPageAnnotations(pdfDoc, page, { PDFName, PDFArray }) {
   else if (kept.length !== annots.size()) page.node.set(PDFName.of('Annots'), pdfDoc.context.obj(kept))
 }
 
-/** Rasterize a single problematic page via window.pdfjsLib (browser only) into a clean sRGB PDF page. */
-async function rasterizePageFallback(pdfBytes, pageIndex, targetDoc, { scale = 2.0 } = {}) {
-  const pdfjs = typeof window !== 'undefined' ? window.pdfjsLib : null
-  if (!pdfjs || typeof document === 'undefined') return false
-  const loadingTask = pdfjs.getDocument({ data: pdfBytes, isEvalSupported: false })
-  const srcPdf = await loadingTask.promise
+/** Rasterize a single problematic page via an already-loaded PDF.js doc into a clean sRGB PDF page. */
+async function rasterizePageFallback(srcPdf, pageIndex, targetDoc, { scale = 2.0 } = {}) {
+  if (typeof document === 'undefined') return false
   const srcPage = await srcPdf.getPage(pageIndex + 1)
   const vp1 = srcPage.getViewport({ scale: 1.0 })
   const vp = srcPage.getViewport({ scale })
@@ -622,14 +629,18 @@ export async function convertToPdfA2b(fileOrBytes, { fileName = 'document.pdf', 
 
   // ── 3. Targeted per-page raster fallback (only when browser pdfjsLib is available) ──
   const rasterizedPages = []
-  if (fallbackPages.length > 0 && typeof window !== 'undefined' && window.pdfjsLib) {
-    const srcCopy = new Uint8Array(arrayBuf)
-    for (const idx of fallbackPages) {
-      try {
-        if (await rasterizePageFallback(srcCopy, idx, pdfDoc)) rasterizedPages.push(idx + 1)
-      } catch {
-        // Leave original page if raster fallback fails; validator will report warning
+  if (fallbackPages.length > 0 && typeof window !== 'undefined' && window.pdfjsLib && typeof document !== 'undefined') {
+    try {
+      const srcPdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(arrayBuf), isEvalSupported: false }).promise
+      for (const idx of fallbackPages) {
+        try {
+          if (await rasterizePageFallback(srcPdf, idx, pdfDoc)) rasterizedPages.push(idx + 1)
+        } catch {
+          // Leave original page if raster fallback fails; validator will report warning
+        }
       }
+    } catch {
+      // PDF.js failed to load source bytes; validator will report warnings
     }
   }
 
