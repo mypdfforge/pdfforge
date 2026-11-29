@@ -1613,6 +1613,11 @@ function renderSheetPageHtml({
   totalCols,
   totalDataRows
 }) {
+  const colCount = colIndices.length
+  const cellFont = colCount > 24 ? 6.5 : colCount > 16 ? 7.5 : colCount > 12 ? 8.5 : 10
+  const cellPadH = colCount > 16 ? 3 : colCount > 12 ? 5 : 8
+  const thPad = colCount > 16 ? '6px 3px' : '8px 10px'
+
   // Build <th> headers
   const ths = colIndices.map((colIdx, i) => {
     const text = escapeXlsxHtml(headerRow[colIdx] || '')
@@ -1623,11 +1628,11 @@ function renderSheetPageHtml({
       background: #1e293b;
       color: #ffffff;
       font-weight: 700;
-      font-size: 10px;
+      font-size: ${cellFont}px;
       line-height: 1.3;
-      padding: 8px 10px;
+      padding: ${thPad};
       text-transform: uppercase;
-      letter-spacing: 0.3px;
+      letter-spacing: ${colCount > 16 ? '0px' : '0.3px'};
       border: 1px solid #334155;
       text-align: ${align};
       width: ${w}%;
@@ -1668,11 +1673,11 @@ function renderSheetPageHtml({
       const fontFam = isNum ? 'font-variant-numeric: tabular-nums;' : ''
 
       return `<td style="
-        padding: 5px 8px;
+        padding: 5px ${cellPadH}px;
         border: 1px solid #e2e8f0;
         background: ${rowBg};
         text-align: ${align};
-        font-size: 10px;
+        font-size: ${cellFont}px;
         color: #1e293b;
         width: ${w}%;
         box-sizing: border-box;
@@ -1809,20 +1814,8 @@ export async function xlsxToPdf(file, onProgress) {
         }
       }
 
-      // Determine column chunking (horizontal tiling for wide sheets like 30 columns)
-      // Max ~10 columns per tile for optimal readability
-      const MAX_COLS_PER_PAGE = 10
-      const colChunks = []
-      if (numCols <= 12) {
-        colChunks.push(Array.from({ length: numCols }, (_, i) => i))
-      } else {
-        for (let c = 0; c < numCols; c += MAX_COLS_PER_PAGE) {
-          const end = Math.min(c + MAX_COLS_PER_PAGE, numCols)
-          const chunk = []
-          for (let i = c; i < end; i++) chunk.push(i)
-          colChunks.push(chunk)
-        }
-      }
+      // Keep all columns on a single page width so 1 sheet = 1 page horizontally
+      const colChunks = [Array.from({ length: numCols }, (_, i) => i)]
 
       // Determine vertical row pagination: ~24 rows on first page with banner, ~25 on continuation pages
       const ROWS_PER_FIRST_PAGE = titleBanner ? 24 : 25
