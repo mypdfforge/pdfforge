@@ -502,7 +502,7 @@ async function ocrPageItems(page, onProgress, pageNum, totalPages) {
   })
   onProgress?.({ done: pageNum - 1, total: totalPages, label: `Running free OCR on page ${pageNum} of ${totalPages}…` })
   const baseVp = page.getViewport({ scale: 1 })
-  const scale = Math.min(2.5, 2800 / Math.max(baseVp.width, baseVp.height, 1))
+  const scale = Math.min(2.0, 2400 / Math.max(baseVp.width, baseVp.height, 1))
   const vp = page.getViewport({ scale })
   const canvas = document.createElement('canvas')
   canvas.width = Math.floor(vp.width)
@@ -519,7 +519,7 @@ async function ocrPageItems(page, onProgress, pageNum, totalPages) {
     const px0 = Math.min(...xs), px1 = Math.max(...xs), py0 = Math.min(...ys), py1 = Math.max(...ys)
     const { fill, color } = sampleBoxColors(imgData, px0, py0, px1, py1)
     const x = px0 / scale, boxW = Math.max((px1 - px0) / scale, 4), top = py0 / scale, bot = py1 / scale
-    const size = Math.max(bot - top, 7)
+    const size = Math.max(Math.round((bot - top) * 0.85), 8)
     const raw = ln.text.trim(), parts = raw.split(/\s{2,}/)
     if (parts.length > 1) {
       let off = 0
@@ -532,6 +532,11 @@ async function ocrPageItems(page, onProgress, pageNum, totalPages) {
     } else {
       out.push({ str: raw, x, w: boxW, base: bot - size * 0.15, size, top, bot, bold: false, italic: false, font: 'Calibri', fill, color })
     }
+  }
+  if (out.length >= 3) {
+    const sizes = out.map((o) => o.size).sort((a, b) => a - b)
+    const med = sizes[Math.floor(sizes.length / 2)]
+    for (const o of out) if (Math.abs(o.size - med) <= 1.5) o.size = med
   }
   return out
 }
@@ -638,16 +643,17 @@ function layout(ws, pages) {
   let row = 1, prevBottom = null
   let firstTableBase = null
   const numCols = {} // col -> [{cell, n}] for decimal normalisation
-  const spacer = (h) => { if (h > 3) ws.getRow(row++).height = Math.min(h, 120) }
+  const spacer = (h) => { if (h > 14) ws.getRow(row++).height = Math.min(h, 120) }
 
   for (const b of blocks) {
     if (prevBottom !== null) spacer(b.top - prevBottom)
     if (b.type === 'line') {
-      const fontSize = Math.min(Math.max(Math.round(b.size * 1.6), 10), 22)
-      const h = Math.max(b.size * 1.8, fontSize * 1.4, 18)
+      const fontSize = Math.min(Math.max(Math.round(b.size), 8), 22)
+      const h = Math.max(b.size * 1.4, fontSize * 1.4, 16)
       ws.getRow(row).height = h
       for (const s of b.segs) {
-        const c = ws.getCell(row, findIdx(edges, s.x) + 1), n = parseNum(s.text)
+        const colIdx = findIdx(edges, s.x)
+        const c = ws.getCell(row, colIdx + 1), n = parseNum(s.text)
         c.value = n ? n.v : s.text
         if (n) c.numFmt = numFmt(n)
         const nonSpaceItems = s.items.filter(i => i.str.trim())
@@ -656,7 +662,10 @@ function layout(ws, pages) {
         const fontColor = s.fill && lum(s.fill) < 0.4 ? { color: { argb: 'FFFFFFFF' } } : tc && (!s.fill || lum(tc) < 0.9) ? { color: { argb: argb(tc) } } : {}
         c.font = { name: fontName(s.items[0].font), size: fontSize, bold: isBold, italic: s.items.some((i) => i.italic), ...fontColor }
         if (s.fill) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(s.fill) } }
-        c.alignment = { vertical: 'middle', horizontal: n ? 'right' : 'left' }
+        const colL = edges[colIdx], colR = edges[colIdx + 1], cw = colR - colL
+        const lp = s.x - colL, rp = colR - (s.x + s.w)
+        const align = lp > 3 && rp > 3 && Math.abs(lp - rp) < cw * 0.15 ? 'center' : n ? 'right' : 'left'
+        c.alignment = { vertical: 'middle', horizontal: align }
       }
       row++; prevBottom = b.top + h
       continue
@@ -669,7 +678,7 @@ function layout(ws, pages) {
     for (const k of b.cells) {
       const c0 = colOf(k.l), c1 = colOf(k.r) - 1, r0 = base + k.r0, r1 = base + k.r1
       const cw = k.r - k.l, size = k.items ? Math.max(...k.items.map((i) => i.size)) : 8
-      const fontSize = Math.min(Math.max(Math.round(size * 1.6), 10), 20)
+      const fontSize = Math.min(Math.max(Math.round(size), 8), 20)
       const tx = k.items ? cellText(k.items, cw - 4) : null
       const single = tx && !tx.text.includes('\n')
       const n = single ? parseNum(tx.text) : null
