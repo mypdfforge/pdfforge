@@ -9,7 +9,7 @@ const CFG = {
   COVER: 0.8,       // fraction of a cell edge that must be ruled to count as a border
   FILL_MIN: 0.35,   // fraction of a cell a filled rect must cover to colour it
   WORD_GAP: 0.15,   // x font size: gap that inserts a space between fragments
-  SEG_GAP: 2.5,     // x font size: gap that splits a free-text line into segments
+  SEG_GAP: 0.85,    // x font size: gap that splits a free-text line into segments
   SOFT_WRAP: 0.75,  // line filling >= this much of its cell = soft-wrapped paragraph line
   REDACT_COVER: 0.5,// text covered this much by a dark rect is treated as redacted
   REDACT_LUM: 0.2,  // "dark" threshold (0..1)
@@ -542,21 +542,34 @@ async function ocrPageItems(page, onProgress, pageNum, totalPages) {
 }
 
 // ───────────────────────── 5. PAGE -> BLOCKS ─────────────────────────
+const isGarbled = (s) => {
+  const t = String(s).replace(/\s+/g, '')
+  if (t.length < 4) return false
+  let bad = 0
+  for (const ch of t) {
+    const c = ch.codePointAt(0)
+    if (c <= 8 || c === 11 || c === 12 || (c >= 14 && c <= 31) || (c >= 0x7f && c <= 0xff) || c === 0xfffd || (c >= 0xe000 && c <= 0xf8ff)) bad++
+  }
+  return bad / [...t].length >= 0.35
+}
+
 async function pageToBlocks(page, opts, boldFonts, onProgress, pageNum, totalPages) {
   const ex = await extractPage(page, boldFonts)
   let rawCount = ex.items.length
   let items = opts.dropRedacted === false ? ex.items : dropRedacted(ex.items, ex.rects, ex.W)
-  if (opts.useOcr && items.length < 5) {
+  const hasGarbled = items.some((it) => isGarbled(it.str))
+  if (opts.useOcr && (items.length < 5 || hasGarbled)) {
     const ocrItems = await ocrPageItems(page, onProgress, pageNum, totalPages)
-    if (items.length === 0) {
+    const good = items.filter((it) => !isGarbled(it.str))
+    if (good.length === 0) {
       items = ocrItems
     } else {
-      // Hybrid merge: keep exact native items; only add non-overlapping OCR items from image regions
-      const extra = ocrItems.filter((o) => !items.some((n) =>
+      // Hybrid merge: keep exact native items; only add non-overlapping OCR items from garbled/image regions
+      const extra = ocrItems.filter((o) => !good.some((n) =>
         Math.min(o.x + o.w, n.x + n.w) - Math.max(o.x, n.x) > 2 &&
         Math.min(o.bot, n.bot) - Math.max(o.top, n.top) > 2
       ))
-      items = [...items, ...extra]
+      items = [...good, ...extra]
     }
     rawCount = items.length
   }
@@ -610,7 +623,8 @@ async function pageToBlocks(page, opts, boldFonts, onProgress, pageNum, totalPag
     const size = Math.max(...l.items.map((i) => i.size)), segs = []
     for (const it of l.items) {
       const s = segs[segs.length - 1], last = s && s.items[s.items.length - 1]
-      if (s && it.x - (last.x + last.w) <= size * CFG.SEG_GAP) s.items.push(it); else segs.push({ items: [it] })
+      const gap = last ? it.x - (last.x + last.w) : 0
+      if (s && gap <= size * CFG.SEG_GAP && gap >= -size * 0.35) s.items.push(it); else segs.push({ items: [it] })
     }
     segs.forEach((s) => {
       s.x = s.items[0].x; s.w = s.items[s.items.length - 1].x + s.items[s.items.length - 1].w - s.x; s.text = joinItems(s.items)
@@ -626,15 +640,34 @@ async function pageToBlocks(page, opts, boldFonts, onProgress, pageNum, totalPag
   return { blocks, W: ex.W, H: ex.H, tableCount: tables.length, itemsCount: items.length, rawItemsCount: rawCount }
 }
 
-// stream-mode columns (no ruled tables): gaps in the union of segment x-intervals
-function streamEdges(lineBlocks, W) {
-  const iv = lineBlocks.flatMap((b) => b.segs).filter((s) => s.w < W * 0.45).map((s) => [s.x, s.x + s.w]).sort((a, b) => a[0] - b[0])
-  const merged = []
-  for (const [a, b] of iv) { const m = merged[merged.length - 1]; if (m && a <= m[1] + 4) m[1] = Math.max(m[1], b); else merged.push([a, b]) }
-  const edges = [merged.length ? merged[0][0] - 1 : 0]
-  for (let i = 1; i < merged.length; i++) edges.push((merged[i - 1][1] + merged[i][0]) / 2)
-  edges.push(merged.length ? merged[merged.length - 1][1] + 1 : W)
-  return edges
+// stream-mode columns (no ruled tables): vote column gaps across multi-segment data rows only
+function streamEdges(lineBlocks, W, H) {
+  const dataRows = lineBlocks.filter((b) => b.segs.length >= 2 && (!H || b.top < H * 0.88))
+  const multi = dataRows.filter((b) => b.segs.length >= 3)
+  const pool = multi.length >= 2 ? multi : dataRows.length ? dataRows : lineBlocks
+  const segs = pool.flatMap((b) => b.segs).filter((s) => s.w < W * 0.6)
+  if (!segs.length) return [0, W]
+  const xmin = Math.min(...segs.map((s) => s.x)), xmax = Math.max(...segs.map((s) => s.x + s.w))
+  const N = Math.ceil(xmax - xmin) + 2, crossed = new Uint16Array(N)
+  for (const b of pool) {
+    const rowMark = new Uint8Array(N)
+    for (const s of b.segs) {
+      if (s.w >= W * 0.6) continue
+      const a = Math.max(0, Math.floor(s.x - xmin)), z = Math.min(N - 1, Math.ceil(s.x + s.w - xmin))
+      for (let i = a; i <= z; i++) rowMark[i] = 1
+    }
+    for (let i = 0; i < N; i++) crossed[i] += rowMark[i]
+  }
+  const thr = Math.floor(pool.length * 0.15)
+  const edges = [xmin - 1]
+  for (let i = 0; i < N;) {
+    if (crossed[i] > thr) { i++; continue }
+    let j = i; while (j + 1 < N && crossed[j + 1] <= thr) j++
+    if (j - i + 1 >= 2 && i > 0 && j < N - 1) edges.push(xmin + (i + j) / 2)
+    i = j + 1
+  }
+  edges.push(xmax + 1)
+  return edges.length >= 2 ? edges : [0, W]
 }
 
 // ───────────────────────── 6. BLOCKS -> WORKSHEET ─────────────────────────
@@ -646,7 +679,7 @@ const gridBorder = { style: 'thin', color: { argb: 'FFD3D3D3' } }
 function layout(ws, pages) {
   const blocks = pages.flatMap((p) => p.blocks), tables = blocks.filter((b) => b.type === 'table')
   const lineBlocks = blocks.filter((b) => b.type === 'line')
-  const W = Math.max(...pages.map((p) => p.W))
+  const W = Math.max(...pages.map((p) => p.W)), H = Math.max(...pages.map((p) => p.H))
 
   // global column edges
   let edges
@@ -654,7 +687,7 @@ function layout(ws, pages) {
     const ex = tables.flatMap((t) => t.xs), lo = Math.min(...ex), hi = Math.max(...ex)
     const extra = lineBlocks.flatMap((b) => b.segs).flatMap((s) => (s.x < lo - 3 ? [s.x] : s.x > hi + 3 ? [s.x, s.x + s.w] : []))
     edges = cluster([...ex, ...extra])
-  } else edges = streamEdges(lineBlocks, W)
+  } else edges = streamEdges(lineBlocks, W, H)
   if (edges.length < 2) edges = [0, W]
   edges.slice(0, -1).forEach((e, i) => { ws.getColumn(i + 1).width = pt2w(edges[i + 1] - e) })
 
@@ -669,11 +702,14 @@ function layout(ws, pages) {
       const fontSize = Math.min(Math.max(Math.round(b.size), 8), 22)
       const h = Math.max(b.size * 1.4, fontSize * 1.4, 16)
       ws.getRow(row).height = h
+      let minCol = 0
       for (const s of b.segs) {
-        const colIdx = findIdx(edges, s.x)
+        let colIdx = Math.max(findIdx(edges, b.segs.length > 1 ? s.x + s.w / 2 : s.x), minCol)
+        while (ws.getCell(row, colIdx + 1).value != null) colIdx++
+        minCol = colIdx + 1
         let c = ws.getCell(row, colIdx + 1)
         const n = parseNum(s.text)
-        const colL = edges[colIdx], colR = edges[colIdx + 1], cw = colR - colL
+        const colL = edges[colIdx] ?? s.x, colR = edges[colIdx + 1] ?? (s.x + s.w), cw = colR - colL
         const lp = s.x - colL, rp = colR - (s.x + s.w)
         const isPageCentered = b.segs.length === 1 && Math.abs(s.x - (W - (s.x + s.w))) < 40 && s.x > 25
         const isColCentered = lp > 3 && rp > 3 && Math.abs(lp - rp) < cw * 0.25
@@ -796,7 +832,7 @@ export async function pdfToExcel(file, onProgress, options = {}) {
   // Pre-scan bold fonts from raw PDF buffer
   const boldFonts = new Set()
   try {
-    const rawPdfString = Buffer.isBuffer(buf) ? buf.toString('latin1') : new TextDecoder('latin1').decode(buf)
+    const rawPdfString = new TextDecoder('latin1').decode(buf instanceof ArrayBuffer ? new Uint8Array(buf) : buf)
     for (const m of rawPdfString.matchAll(/\/FontName\s*\/([A-Za-z0-9_\+\-]+)[\s\S]*?\/FontFile2\s*(\d+)\s+0\s+R/g)) {
       const fn = m[1], objNum = m[2]
       const objIdx = rawPdfString.indexOf(objNum + ' 0 obj')
