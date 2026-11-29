@@ -1668,7 +1668,7 @@ function renderSheetPageHtml({
       const fontFam = isNum ? 'font-variant-numeric: tabular-nums;' : ''
 
       return `<td style="
-        padding: 6px 10px;
+        padding: 5px 8px;
         border: 1px solid #e2e8f0;
         background: ${rowBg};
         text-align: ${align};
@@ -1824,9 +1824,9 @@ export async function xlsxToPdf(file, onProgress) {
         }
       }
 
-      // Determine vertical row pagination: ~16 rows on first page with banner, ~19 on continuation pages
-      const ROWS_PER_FIRST_PAGE = titleBanner ? 16 : 18
-      const ROWS_PER_SUB_PAGE = 19
+      // Determine vertical row pagination: ~24 rows on first page with banner, ~25 on continuation pages
+      const ROWS_PER_FIRST_PAGE = titleBanner ? 24 : 25
+      const ROWS_PER_SUB_PAGE = 25
 
       // Build pages for this sheet
       for (let ci = 0; ci < colChunks.length; ci++) {
@@ -1860,7 +1860,7 @@ export async function xlsxToPdf(file, onProgress) {
             titleBanner,
             isFirstPage,
             pageNum: sheetPageIdx,
-            totalPages: Math.ceil(totalRows / ROWS_PER_SUB_PAGE) || 1,
+            totalPages: totalRows <= ROWS_PER_FIRST_PAGE ? 1 : 1 + Math.ceil((totalRows - ROWS_PER_FIRST_PAGE) / ROWS_PER_SUB_PAGE),
             colIndices,
             headerRow,
             dataRows: sliceRows,
@@ -1908,7 +1908,7 @@ export async function xlsxToPdf(file, onProgress) {
               if (r.width <= 0 || r.height <= 0) continue
               const fs = parseFloat(getComputedStyle(node.parentElement).fontSize) || 11
               jspdf.setFontSize(Math.max(4, Math.min(fs * sy * 2.83465, 24)))
-              jspdf.text(txt, (r.left - hostRect.left) * sx, (r.bottom - hostRect.top - 1) * sy, { renderingMode: 'invisible' })
+              jspdf.text(txt, (r.left - hostRect.left) * sx, (r.bottom - hostRect.top) * sy, { renderingMode: 'invisible', baseline: 'bottom' })
             }
           }
 
