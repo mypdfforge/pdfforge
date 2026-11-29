@@ -31,19 +31,19 @@ const PRESETS = [
 ]
 
 /* ── Reusable atoms ───────────────────────────────────────────────────── */
-function PositionGrid({ value, onChange }) {
+function PositionGrid({ value, onChange, ink }) {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '4px' }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '8px' }}>
       {POSITIONS.map(pos => (
         <button
           key={pos}
           onClick={() => onChange(pos)}
           title={pos}
           style={{
-            width: '30px', height: '30px', borderRadius: '6px',
-            border: `1px solid ${value === pos ? 'var(--accent)' : 'var(--border)'}`,
-            background: value === pos ? 'rgba(234,88,12,0.25)' : 'var(--bg3)',
-            color: value === pos ? 'var(--accent2)' : 'var(--text3)',
+            width: '36px', height: '36px', borderRadius: '6px',
+            border: `1px solid ${value === pos ? 'var(--brand)' : 'var(--border)'}`,
+            background: value === pos ? 'var(--brand)' : 'var(--bg3)',
+            color: value === pos ? '#fff' : ink,
             cursor: 'pointer', fontSize: '14px',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             transition: 'all 0.12s',
@@ -54,30 +54,31 @@ function PositionGrid({ value, onChange }) {
   )
 }
 
-function SliderRow({ label, value, min, max, step, onChange, fmt }) {
+function SliderRow({ label, value, min, max, step, onChange, fmt, ink }) {
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}>
-        <label style={{ fontSize: '12px', color: 'var(--text2)', fontWeight: 600 }}>{label}</label>
-        <span style={{ fontSize: '12px', color: 'var(--accent2)', fontWeight: 600 }}>{fmt(value)}</span>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+        <label style={{ fontSize: '12px', color: ink, fontWeight: 600 }}>{label}</label>
+        <span style={{ fontSize: '12px', color: 'var(--brand)', fontWeight: 700 }}>{fmt(value)}</span>
       </div>
       <input
         type="range" min={min} max={max} step={step} value={value}
         onChange={e => onChange(+e.target.value)}
-        style={{ width: '100%', accentColor: 'var(--accent)' }}
+        style={{ width: '100%', accentColor: 'var(--brand)', cursor: 'pointer' }}
       />
     </div>
   )
 }
 
-function Section({ title, children }) {
+function Section({ title, children, ink, noBorder }) {
   return (
     <div style={{
-      background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: '10px',
-      padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px',
+      borderTop: noBorder ? 'none' : '1px solid var(--border)',
+      paddingTop: noBorder ? '0' : '16px',
+      display: 'flex', flexDirection: 'column', gap: '8px',
     }}>
       {title && (
-        <p style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--text3)' }}>
+        <p style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '.04em', color: ink, margin: 0 }}>
           {title}
         </p>
       )}
@@ -86,23 +87,23 @@ function Section({ title, children }) {
   )
 }
 
-function PageRangeControl({ onChange }) {
+function PageRangeControl({ onChange, ink }) {
   const [mode, setMode] = useState('all')
   const [custom, setCustom] = useState('')
   const handleMode = m => { setMode(m); onChange(m !== 'custom' ? m : custom) }
   const handleCustom = v => { setCustom(v); onChange(v) }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
-      <div style={{ display: 'flex', gap: '5px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      <div style={{ display: 'flex', gap: '8px' }}>
         {['all', 'odd', 'even', 'custom'].map(o => (
           <button
             key={o}
             onClick={() => handleMode(o)}
             style={{
-              flex: 1, padding: '5px 0', fontSize: '11px', fontWeight: 600, borderRadius: '6px',
-              border: `1px solid ${mode === o ? 'var(--accent)' : 'var(--border)'}`,
-              background: mode === o ? 'rgba(234,88,12,0.15)' : 'var(--bg3)',
-              color: mode === o ? 'var(--accent2)' : 'var(--text3)',
+              flex: 1, height: '32px', fontSize: '11px', fontWeight: 600, borderRadius: '6px',
+              border: `1px solid ${mode === o ? 'var(--brand)' : 'var(--border)'}`,
+              background: mode === o ? 'rgba(249,115,22,0.18)' : 'var(--bg3)',
+              color: ink,
               cursor: 'pointer', textTransform: 'capitalize',
             }}
           >{o}</button>
@@ -114,9 +115,9 @@ function PageRangeControl({ onChange }) {
           onChange={e => handleCustom(e.target.value)}
           placeholder="e.g. 1-3, 5, 8"
           style={{
-            width: '100%', background: 'var(--bg3)', color: 'var(--text)',
-            border: '1px solid var(--border)', borderRadius: '8px',
-            padding: '7px 10px', fontSize: '12px', outline: 'none', boxSizing: 'border-box',
+            width: '100%', background: 'var(--bg3)', color: ink,
+            border: '1px solid var(--border)', borderRadius: '6px',
+            padding: '8px 12px', fontSize: '12px', outline: 'none', boxSizing: 'border-box',
           }}
         />
       )}
@@ -204,6 +205,8 @@ export default function PageNumberToolPage({
     }
   }
 
+  const ink = dark ? '#FFFFFF' : 'var(--text)'
+
   return (
     <div style={{ minHeight: '100vh', background: 'var(--bg)', display: 'flex', flexDirection: 'column' }}>
       <TopBar
@@ -216,10 +219,11 @@ export default function PageNumberToolPage({
 
       <div style={{ display: 'flex', flex: 1, height: 'calc(100vh - 52px)', overflow: 'hidden' }}>
 
-        {/* ── Sidebar ── */}
+        {/* ── Sidebar (320px, 8px grid) ── */}
         <div style={{
-          width: '340px', flexShrink: 0, borderRight: '1px solid var(--border)',
-          overflowY: 'auto', padding: '18px', display: 'flex', flexDirection: 'column', gap: '12px',
+          width: '320px', flexShrink: 0, borderRight: '1px solid var(--border)',
+          overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '16px',
+          background: 'var(--bg2)',
         }}>
 
           {/* File drop / file pill */}
@@ -227,52 +231,52 @@ export default function PageNumberToolPage({
             <div
               {...getRootProps()}
               style={{
-                background: isDragActive ? 'rgba(234,88,12,0.08)' : 'var(--bg2)',
-                border: `2px dashed ${isDragActive ? 'var(--accent)' : 'var(--border)'}`,
-                borderRadius: '12px', padding: '30px 20px', textAlign: 'center', cursor: 'pointer',
+                background: isDragActive ? 'rgba(249,115,22,0.08)' : 'var(--bg3)',
+                border: `2px dashed ${isDragActive ? 'var(--brand)' : 'var(--border)'}`,
+                borderRadius: '12px', padding: '24px 16px', textAlign: 'center', cursor: 'pointer',
               }}
             >
               <input {...getInputProps()} />
-              <Upload size={20} color="var(--accent2)" style={{ margin: '0 auto 10px', display: 'block' }} />
-              <p style={{ color: 'var(--text)', fontWeight: 500, fontSize: '14px' }}>Drop PDF here</p>
-              <p style={{ color: 'var(--text3)', fontSize: '12px', marginTop: '4px' }}>or click to browse</p>
+              <Upload size={20} color="var(--brand)" style={{ margin: '0 auto 8px', display: 'block' }} />
+              <p style={{ color: ink, fontWeight: 600, fontSize: '14px' }}>Drop PDF here</p>
+              <p style={{ color: ink, fontSize: '12px', marginTop: '4px', opacity: 0.85 }}>or click to browse</p>
             </div>
           ) : (
             <div style={{
-              background: 'var(--bg2)', border: '1px solid var(--border)',
-              borderRadius: '10px', padding: '9px 14px',
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              background: 'var(--bg3)', border: '1px solid var(--border)',
+              borderRadius: '6px', padding: '8px 12px',
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px',
             }}>
-              <span style={{ display:'flex', alignItems:'center', gap:'6px', fontSize: '13px', color: 'var(--text)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
+              <span style={{ display:'flex', alignItems:'center', gap:'8px', fontSize: '12px', fontWeight: 500, color: ink, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
                 <FileText size={14} color="var(--brand)" style={{ flexShrink:0 }} />
                 <span style={{ overflow:'hidden', textOverflow:'ellipsis' }}>{file.name}</span>
               </span>
               <button
                 onClick={() => { setFile(null); setPreview(null); setErrMsg('') }}
-                style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', padding:'2px', display:'flex', alignItems:'center' }}
+                style={{ background: 'none', border: 'none', color: ink, cursor: 'pointer', padding:'4px', borderRadius:'6px', display:'flex', alignItems:'center' }}
                 aria-label="Remove file"
               ><X size={14} /></button>
             </div>
           )}
 
           {/* ── Page Number Options ── */}
-          <Section title="Page Number Options">
+          <Section title="Page Number Options" ink={ink} noBorder>
             {/* Template / presets */}
             <div>
-              <label style={{ fontSize: '12px', color: 'var(--text2)', fontWeight: 600, display: 'block', marginBottom: '6px' }}>
+              <label style={{ fontSize: '12px', color: ink, fontWeight: 600, display: 'block', marginBottom: '8px' }}>
                 Number Format
               </label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginBottom: '8px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
                 {PRESETS.map(p => (
                   <button
                     key={p.label}
                     onClick={() => setTemplate(p.label)}
                     title={p.title}
                     style={{
-                      fontSize: '11px', padding: '3px 9px', borderRadius: '6px', fontFamily: 'monospace',
-                      border: `1px solid ${template === p.label ? 'var(--accent)' : 'var(--border)'}`,
-                      background: template === p.label ? 'rgba(234,88,12,0.15)' : 'var(--bg3)',
-                      color: template === p.label ? 'var(--accent2)' : 'var(--text2)',
+                      fontSize: '11px', padding: '6px 10px', borderRadius: '6px', fontFamily: 'monospace', fontWeight: 600,
+                      border: `1px solid ${template === p.label ? 'var(--brand)' : 'var(--border)'}`,
+                      background: template === p.label ? 'rgba(249,115,22,0.18)' : 'var(--bg3)',
+                      color: ink,
                       cursor: 'pointer',
                     }}
                   >{p.label}</button>
@@ -283,15 +287,15 @@ export default function PageNumberToolPage({
                 onChange={e => setTemplate(e.target.value)}
                 placeholder="e.g. Page {n} of {total}"
                 style={{
-                  width: '100%', background: 'var(--bg3)', color: 'var(--text)',
-                  border: '1px solid var(--border)', borderRadius: '8px',
+                  width: '100%', background: 'var(--bg3)', color: ink,
+                  border: `1px solid ${template.trim() ? 'var(--brand)' : 'var(--border)'}`, borderRadius: '6px',
                   padding: '8px 12px', fontSize: '13px', outline: 'none', boxSizing: 'border-box',
                   fontFamily: 'monospace',
                 }}
               />
-              <div style={{ marginTop: '7px' }}>
-                <p style={{ fontSize: '11px', color: 'var(--text3)', marginBottom: '5px' }}>Placeholders:</p>
-                <div style={{ display: 'flex', gap: '5px' }}>
+              <div style={{ marginTop: '8px' }}>
+                <p style={{ fontSize: '11px', color: ink, marginBottom: '8px' }}>Placeholders:</p>
+                <div style={{ display: 'flex', gap: '8px' }}>
                   {[
                     ['{n}', 'Current page number'],
                     ['{total}', 'Total page count'],
@@ -301,9 +305,9 @@ export default function PageNumberToolPage({
                       onClick={() => setTemplate(t => t + ph)}
                       title={tip}
                       style={{
-                        fontSize: '11px', padding: '3px 9px', borderRadius: '6px',
+                        fontSize: '11px', padding: '6px 10px', borderRadius: '6px', fontWeight: 600,
                         border: '1px solid var(--border)', background: 'var(--bg3)',
-                        color: 'var(--accent2)', cursor: 'pointer', fontFamily: 'monospace',
+                        color: 'var(--brand)', cursor: 'pointer', fontFamily: 'monospace',
                       }}
                     >{ph}</button>
                   ))}
@@ -314,60 +318,60 @@ export default function PageNumberToolPage({
             {/* First number + Range */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
               <div>
-                <label style={{ fontSize: '12px', color: 'var(--text2)', fontWeight: 600, display: 'block', marginBottom: '5px' }}>
+                <label style={{ fontSize: '12px', color: ink, fontWeight: 600, display: 'block', marginBottom: '8px' }}>
                   First Number
                 </label>
                 <input
                   type="number" min={0} value={firstNum}
                   onChange={e => setFirstNum(+e.target.value)}
                   style={{
-                    width: '100%', background: 'var(--bg3)', color: 'var(--text)',
-                    border: '1px solid var(--border)', borderRadius: '8px',
-                    padding: '7px 10px', fontSize: '13px', outline: 'none', boxSizing: 'border-box',
+                    width: '100%', background: 'var(--bg3)', color: ink,
+                    border: '1px solid var(--border)', borderRadius: '6px',
+                    padding: '8px 12px', fontSize: '13px', outline: 'none', boxSizing: 'border-box',
                   }}
                 />
               </div>
               <div>
-                <label style={{ fontSize: '12px', color: 'var(--text2)', fontWeight: 600, display: 'block', marginBottom: '5px' }}>
+                <label style={{ fontSize: '12px', color: ink, fontWeight: 600, display: 'block', marginBottom: '8px' }}>
                   From Page
                 </label>
                 <input
                   type="number" min={1} value={rangeFrom}
                   onChange={e => setRangeFrom(+e.target.value)}
                   style={{
-                    width: '100%', background: 'var(--bg3)', color: 'var(--text)',
-                    border: '1px solid var(--border)', borderRadius: '8px',
-                    padding: '7px 10px', fontSize: '13px', outline: 'none', boxSizing: 'border-box',
+                    width: '100%', background: 'var(--bg3)', color: ink,
+                    border: '1px solid var(--border)', borderRadius: '6px',
+                    padding: '8px 12px', fontSize: '13px', outline: 'none', boxSizing: 'border-box',
                   }}
                 />
               </div>
             </div>
             <div>
-              <label style={{ fontSize: '12px', color: 'var(--text2)', fontWeight: 600, display: 'block', marginBottom: '5px' }}>
-                To Page <span style={{ color: 'var(--text3)', fontWeight: 400 }}>(leave blank for last)</span>
+              <label style={{ fontSize: '12px', color: ink, fontWeight: 600, display: 'block', marginBottom: '8px' }}>
+                To Page <span style={{ color: ink, fontWeight: 400, opacity: 0.85 }}>(leave blank for last)</span>
               </label>
               <input
                 type="number" min={1} value={rangeTo}
                 onChange={e => setRangeTo(e.target.value)}
                 placeholder="Last page"
                 style={{
-                  width: '100%', background: 'var(--bg3)', color: 'var(--text)',
-                  border: '1px solid var(--border)', borderRadius: '8px',
-                  padding: '7px 10px', fontSize: '13px', outline: 'none', boxSizing: 'border-box',
+                  width: '100%', background: 'var(--bg3)', color: ink,
+                  border: '1px solid var(--border)', borderRadius: '6px',
+                  padding: '8px 12px', fontSize: '13px', outline: 'none', boxSizing: 'border-box',
                 }}
               />
             </div>
           </Section>
 
           {/* ── Layout & Position ── */}
-          <Section title="Layout & Position">
+          <Section title="Layout & Position" ink={ink}>
             <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-start' }}>
               <div>
-                <p style={{ fontSize: '12px', color: 'var(--text2)', fontWeight: 600, marginBottom: '7px' }}>Position</p>
-                <PositionGrid value={position} onChange={setPosition} />
+                <p style={{ fontSize: '12px', color: ink, fontWeight: 600, marginBottom: '8px' }}>Position</p>
+                <PositionGrid value={position} onChange={setPosition} ink={ink} />
               </div>
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <p style={{ fontSize: '11px', color: 'var(--text3)', marginBottom: '2px' }}>Page Mode</p>
+                <p style={{ fontSize: '12px', color: ink, fontWeight: 600, marginBottom: '0' }}>Page Mode</p>
                 {[
                   ['single', 'Single Page'],
                   ['facing', 'Facing Pages'],
@@ -376,20 +380,20 @@ export default function PageNumberToolPage({
                     key={val}
                     onClick={() => setFacingPages(val === 'facing')}
                     style={{
-                      fontSize: '11px', padding: '7px 10px', borderRadius: '8px', textAlign: 'left',
-                      border: `1px solid ${facingPages === (val === 'facing') ? 'var(--accent)' : 'var(--border)'}`,
-                      background: facingPages === (val === 'facing') ? 'rgba(234,88,12,0.15)' : 'var(--bg3)',
-                      color: facingPages === (val === 'facing') ? 'var(--accent2)' : 'var(--text3)',
+                      fontSize: '12px', fontWeight: 600, padding: '8px 10px', borderRadius: '6px', textAlign: 'left',
+                      border: `1px solid ${facingPages === (val === 'facing') ? 'var(--brand)' : 'var(--border)'}`,
+                      background: facingPages === (val === 'facing') ? 'rgba(249,115,22,0.18)' : 'var(--bg3)',
+                      color: ink,
                       cursor: 'pointer',
                     }}
                   >
-                    <span style={{ display:'inline-flex', alignItems:'center', gap:'4px' }}>
-                      {val === 'facing' ? <BookOpen size={11} /> : <FileText size={11} />} {label}
+                    <span style={{ display:'inline-flex', alignItems:'center', gap:'6px' }}>
+                      {val === 'facing' ? <BookOpen size={12} /> : <FileText size={12} />} {label}
                     </span>
                   </button>
                 ))}
                 {facingPages && (
-                  <p style={{ fontSize: '10px', color: 'var(--text3)', lineHeight: 1.4 }}>
+                  <p style={{ fontSize: '11px', color: ink, lineHeight: 1.4 }}>
                     Odd pages → right side<br />Even pages → left side
                   </p>
                 )}
@@ -398,26 +402,26 @@ export default function PageNumberToolPage({
           </Section>
 
           {/* ── Typography ── */}
-          <Section title="Typography">
+          <Section title="Typography" ink={ink}>
             <div>
-              <label style={{ fontSize: '12px', color: 'var(--text2)', fontWeight: 600, display: 'block', marginBottom: '5px' }}>Font Family</label>
+              <label style={{ fontSize: '12px', color: ink, fontWeight: 600, display: 'block', marginBottom: '8px' }}>Font Family</label>
               <div style={{ position: 'relative' }}>
                 <select
                   value={font} onChange={e => setFont(e.target.value)}
                   style={{
-                    width: '100%', background: 'var(--bg3)', color: 'var(--text)',
-                    border: '1px solid var(--border)', borderRadius: '8px',
-                    padding: '7px 12px', fontSize: '13px', outline: 'none',
+                    width: '100%', height: '36px', background: 'var(--bg3)', color: ink,
+                    border: '1px solid var(--border)', borderRadius: '6px',
+                    padding: '0 12px', fontSize: '13px', outline: 'none',
                     appearance: 'none', cursor: 'pointer',
                   }}
                 >
                   {FONTS.map(f => <option key={f} value={f}>{f}</option>)}
                 </select>
-                <ChevronDown size={13} color="var(--text3)" style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                <ChevronDown size={13} color={ink} style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               {[
                 [bold, setBold, <Bold size={14} />, 'B'],
                 [italic, setItalic, <Italic size={14} />, 'I'],
@@ -426,38 +430,38 @@ export default function PageNumberToolPage({
                   key={key}
                   onClick={() => set(!val)}
                   style={{
-                    width: '34px', height: '34px', borderRadius: '7px',
-                    border: `1px solid ${val ? 'var(--accent)' : 'var(--border)'}`,
-                    background: val ? 'rgba(234,88,12,0.2)' : 'var(--bg3)',
-                    color: val ? 'var(--accent2)' : 'var(--text2)',
+                    width: '36px', height: '36px', flexShrink: 0, borderRadius: '6px',
+                    border: `1px solid ${val ? 'var(--brand)' : 'var(--border)'}`,
+                    background: val ? 'rgba(249,115,22,0.2)' : 'var(--bg3)',
+                    color: ink,
                     cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
                   }}
                 >{icon}</button>
               ))}
-              <div style={{
-                display: 'flex', alignItems: 'center', gap: '6px', flex: 1,
+              <label style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flex: 1,
                 background: 'var(--bg3)', border: '1px solid var(--border)',
-                borderRadius: '7px', padding: '0 10px', height: '34px',
+                borderRadius: '6px', padding: '0 10px', height: '36px', cursor: 'pointer',
               }}>
-                <label style={{ fontSize: '12px', color: 'var(--text2)' }}>Color</label>
+                <span style={{ fontSize: '12px', fontWeight: 600, color: ink }}>Color</span>
                 <input
                   type="color" value={color} onChange={e => setColor(e.target.value)}
-                  style={{ width: '26px', height: '20px', padding: 0, border: 'none', borderRadius: '3px', cursor: 'pointer', background: 'none' }}
+                  style={{ width: '28px', height: '20px', padding: 0, border: 'none', borderRadius: '4px', cursor: 'pointer', background: 'none' }}
                 />
-              </div>
+              </label>
             </div>
 
-            <SliderRow label="Font Size" value={fontSize} min={6} max={36} step={1} onChange={setFontSize} fmt={v => `${v}pt`} />
+            <SliderRow label="Font Size" value={fontSize} min={6} max={36} step={1} onChange={setFontSize} fmt={v => `${v}pt`} ink={ink} />
           </Section>
 
           {/* ── Appearance ── */}
-          <Section title="Appearance">
-            <SliderRow label="Opacity" value={opacity} min={0.05} max={1} step={0.05} onChange={setOpacity} fmt={v => `${Math.round(v * 100)}%`} />
+          <Section title="Appearance" ink={ink}>
+            <SliderRow label="Opacity" value={opacity} min={0.05} max={1} step={0.05} onChange={setOpacity} fmt={v => `${Math.round(v * 100)}%`} ink={ink} />
           </Section>
 
           {/* ── Apply to Pages ── */}
-          <Section title="Apply to Pages">
-            <PageRangeControl onChange={setPageRange} />
+          <Section title="Apply to Pages" ink={ink}>
+            <PageRangeControl onChange={setPageRange} ink={ink} />
           </Section>
 
           {/* Error */}
@@ -465,7 +469,7 @@ export default function PageNumberToolPage({
             <div style={{
               display: 'flex', alignItems: 'flex-start', gap: '8px',
               background: 'rgba(229,83,75,0.1)', border: '1px solid rgba(229,83,75,0.3)',
-              borderRadius: '8px', padding: '10px 12px', fontSize: '12px',
+              borderRadius: '6px', padding: '8px 12px', fontSize: '12px',
               color: 'var(--red)', lineHeight: 1.5,
             }}>
               <AlertCircle size={13} style={{ flexShrink: 0, marginTop: '1px' }} /> {errMsg}
@@ -477,13 +481,13 @@ export default function PageNumberToolPage({
             onClick={apply}
             disabled={!file || state === 'loading'}
             style={{
-              padding: '12px',
-              background: state === 'done' ? 'var(--green)' : state === 'loading' ? 'var(--bg3)' : 'var(--accent)',
-              color: state === 'loading' ? 'var(--text2)' : '#fff',
-              border: 'none', borderRadius: '10px', cursor: 'pointer',
-              fontWeight: 700, fontSize: '14px',
+              height: '42px', flexShrink: 0, marginTop: 'auto',
+              background: state === 'done' ? 'var(--green)' : state === 'loading' ? 'var(--bg3)' : 'var(--brand)',
+              color: '#fff',
+              border: 'none', borderRadius: '6px', cursor: 'pointer',
+              fontWeight: 700, fontSize: '13px',
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-              boxShadow: '0 4px 16px rgba(234,88,12,0.25)', opacity: !file ? 0.5 : 1,
+              opacity: !file ? 0.5 : 1,
             }}
           >
             {state === 'loading'
@@ -499,38 +503,38 @@ export default function PageNumberToolPage({
           flex: 1, background: 'var(--bg3)',
           display: 'flex', flexDirection: 'column',
           alignItems: 'center', justifyContent: 'center',
-          padding: '32px', overflowY: 'auto',
+          padding: '24px', overflowY: 'auto',
         }}>
           {!file ? (
-            <div style={{ textAlign: 'center', color: 'var(--text3)' }}>
-              <div style={{ fontSize: '52px', marginBottom: '14px', opacity: 0.25 }}>#</div>
-              <p style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text2)' }}>Upload a PDF to see live preview</p>
-              <p style={{ fontSize: '13px', marginTop: '6px' }}>Changes update automatically as you adjust settings</p>
+            <div style={{ textAlign: 'center', color: ink }}>
+              <div style={{ fontSize: '52px', marginBottom: '14px', opacity: 0.35 }}>#</div>
+              <p style={{ fontSize: '15px', fontWeight: 600, color: ink }}>Upload a PDF to see live preview</p>
+              <p style={{ fontSize: '13px', marginTop: '6px', color: ink, opacity: 0.85 }}>Changes update automatically as you adjust settings</p>
             </div>
           ) : loading ? (
-            <div style={{ textAlign: 'center', color: 'var(--text3)' }}>
-              <Loader2 size={32} color="var(--accent)" className="spin" style={{ display: 'block', margin: '0 auto 12px' }} />
-              <p style={{ fontSize: '13px' }}>Generating preview…</p>
+            <div style={{ textAlign: 'center', color: ink }}>
+              <Loader2 size={32} color="var(--brand)" className="spin" style={{ display: 'block', margin: '0 auto 12px' }} />
+              <p style={{ fontSize: '13px', color: ink }}>Generating preview…</p>
             </div>
           ) : preview ? (
             <div style={{ textAlign: 'center', width: '100%' }}>
-              <p style={{ fontSize: '12px', color: 'var(--text3)', marginBottom: '14px' }}>
+              <p style={{ fontSize: '12px', color: ink, marginBottom: '12px', fontWeight: 500 }}>
                 Live preview (page 1) — updates automatically
               </p>
               <img
                 src={preview}
                 alt="Page number preview"
                 style={{
-                  maxWidth: '100%', maxHeight: '78vh',
+                  maxWidth: '520px', maxHeight: '78vh', width: '100%', objectFit: 'contain',
                   boxShadow: '0 8px 48px rgba(0,0,0,0.6)',
-                  borderRadius: '4px', background: '#fff',
+                  borderRadius: '6px', background: '#fff', display: 'block', margin: '0 auto',
                 }}
               />
             </div>
           ) : (
-            <div style={{ textAlign: 'center', color: 'var(--text3)' }}>
-              <Loader2 size={20} className="spin" style={{ display: 'block', margin: '0 auto 10px', opacity: 0.4 }} />
-              <p style={{ fontSize: '13px' }}>Waiting for preview…</p>
+            <div style={{ textAlign: 'center', color: ink }}>
+              <Loader2 size={20} className="spin" color="var(--brand)" style={{ display: 'block', margin: '0 auto 10px', opacity: 0.5 }} />
+              <p style={{ fontSize: '13px', color: ink }}>Waiting for preview…</p>
             </div>
           )}
         </div>

@@ -11,32 +11,32 @@ const FONTS = ['Helvetica','Times New Roman','Courier','Arial','Georgia']
 const POSITIONS = ['top-left','top-center','top-right','middle-left','middle-center','middle-right','bottom-left','bottom-center','bottom-right']
 const POS_ICONS  = {'top-left':'↖','top-center':'↑','top-right':'↗','middle-left':'←','middle-center':'·','middle-right':'→','bottom-left':'↙','bottom-center':'↓','bottom-right':'↘'}
 
-function Sec({ title, children }) {
+function Sec({ title, children, ink, noBorder }) {
   return (
-    <div style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'10px', padding:'11px 12px', display:'flex', flexDirection:'column', gap:'8px' }}>
-      {title && <p style={{ fontSize:'10px', fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text3)', margin:0 }}>{title}</p>}
+    <div style={{ borderTop:noBorder?'none':'1px solid var(--border)', paddingTop:noBorder?'0':'16px', display:'flex', flexDirection:'column', gap:'8px' }}>
+      {title && <p style={{ fontSize:'12px', fontWeight:700, letterSpacing:'.04em', color:ink, margin:0 }}>{title}</p>}
       {children}
     </div>
   )
 }
-function Slider({ label, value, min, max, step, onChange, fmt }) {
+function Slider({ label, value, min, max, step, onChange, fmt, ink }) {
   return (
     <div>
-      <div style={{ display:'flex', justifyContent:'space-between', marginBottom:'3px' }}>
-        <label style={{ fontSize:'11px', color:'var(--text2)', fontWeight:600 }}>{label}</label>
-        <span style={{ fontSize:'11px', color:'var(--accent2)', fontWeight:700 }}>{fmt(value)}</span>
+      <div style={{ display:'flex', justifyContent:'space-between', marginBottom:'8px' }}>
+        <label style={{ fontSize:'12px', color:ink, fontWeight:600 }}>{label}</label>
+        <span style={{ fontSize:'12px', color:'var(--brand)', fontWeight:700 }}>{fmt(value)}</span>
       </div>
       <input type="range" min={min} max={max} step={step} value={value}
-        onChange={e=>onChange(+e.target.value)} style={{ width:'100%', accentColor:'var(--accent)', cursor:'pointer' }}/>
+        onChange={e=>onChange(+e.target.value)} style={{ width:'100%', accentColor:'var(--brand)', cursor:'pointer' }}/>
     </div>
   )
 }
-function PosGrid({ value, onChange }) {
+function PosGrid({ value, onChange, ink }) {
   return (
-    <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:'3px' }}>
+    <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:'8px' }}>
       {POSITIONS.map(pos=>(
         <button key={pos} onClick={()=>onChange(pos)} title={pos}
-          style={{ width:'30px', height:'30px', borderRadius:'5px', border:`1px solid ${value===pos?'var(--accent)':'var(--border)'}`, background:value===pos?'rgba(234,88,12,0.2)':'var(--bg4)', color:value===pos?'var(--accent2)':'var(--text3)', cursor:'pointer', fontSize:'14px', display:'flex', alignItems:'center', justifyContent:'center' }}>
+          style={{ width:'36px', height:'36px', borderRadius:'6px', border:`1px solid ${value===pos?'var(--brand)':'var(--border)'}`, background:value===pos?'var(--brand)':'var(--bg4)', color:'#fff', cursor:'pointer', fontSize:'14px', display:'flex', alignItems:'center', justifyContent:'center', ...(value!==pos&&{color:ink}) }}>
           {POS_ICONS[pos]}
         </button>
       ))}
@@ -148,6 +148,7 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
   }
 
   const preview=previewCache[activePage]
+  const ink = dark ? '#FFFFFF' : 'var(--text)'
 
   return (
     <div style={{ height:'100vh', background:'var(--bg)', display:'flex', flexDirection:'column', overflow:'hidden' }}>
@@ -160,10 +161,10 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
       {!file ? (
         <div style={{ flex:1, display:'flex', alignItems:'center', justifyContent:'center', padding:'40px' }}>
           <div style={{ maxWidth:'460px', width:'100%' }}>
-            <div {...getRootProps()} style={{ background:isDragActive?'rgba(234,88,12,0.08)':'var(--bg2)', border:`2px dashed ${isDragActive?'var(--accent)':'var(--border)'}`, borderRadius:'16px', padding:'56px 40px', textAlign:'center', cursor:'pointer' }}>
+            <div {...getRootProps()} style={{ background:isDragActive?'rgba(249,115,22,0.08)':'var(--bg2)', border:`2px dashed ${isDragActive?'var(--brand)':'var(--border)'}`, borderRadius:'16px', padding:'56px 40px', textAlign:'center', cursor:'pointer' }}>
               <input {...getInputProps()}/><div style={{ fontSize:'38px', marginBottom:'14px', opacity:0.5 }}>◈</div>
-              <p style={{ color:'var(--text)', fontWeight:600, fontSize:'15px', marginBottom:'7px' }}>Drop your PDF here</p>
-              <p style={{ color:'var(--text3)', fontSize:'12px' }}>or click to browse</p>
+              <p style={{ color:ink, fontWeight:600, fontSize:'15px', marginBottom:'7px' }}>Drop your PDF here</p>
+              <p style={{ color:ink, fontSize:'12px', opacity:0.85 }}>or click to browse</p>
             </div>
           </div>
         </div>
@@ -171,103 +172,110 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
         /* ── 3-panel layout: settings | thumbnail strip | large preview ── */
         <div style={{ display:'flex', flex:1, overflow:'hidden', minHeight:0 }}>
 
-          {/* ━━ Panel 1: Settings (255px) ━━ */}
-          <div style={{ width:'255px', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'12px', display:'flex', flexDirection:'column', gap:'8px', background:'var(--bg2)' }}>
-            <div style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'8px', padding:'6px 10px', display:'flex', alignItems:'center', justifyContent:'space-between' }}>
-              <span style={{ display:'flex', alignItems:'center', gap:'6px', fontSize:'11px', color:'var(--text)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
-                <FileText size={13} color="var(--brand)" style={{ flexShrink:0 }} />
+          {/* ━━ Panel 1: Settings (312px, 8px grid) ━━ */}
+          <div style={{ width:'312px', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'16px', display:'flex', flexDirection:'column', gap:'16px', background:'var(--bg2)' }}>
+            <div style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', display:'flex', alignItems:'center', justifyContent:'space-between', gap:'8px' }}>
+              <span style={{ display:'flex', alignItems:'center', gap:'8px', fontSize:'12px', fontWeight:500, color:ink, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
+                <FileText size={14} color="var(--brand)" style={{ flexShrink:0 }} />
                 <span style={{ overflow:'hidden', textOverflow:'ellipsis' }}>{file.name}</span>
               </span>
-              <button onClick={()=>{setFile(null);setPages([])}} style={{ background:'none', border:'none', color:'var(--text3)', cursor:'pointer', padding:'2px', display:'flex', alignItems:'center', flexShrink:0 }} aria-label="Remove file"><X size={13}/></button>
+              <button onClick={()=>{setFile(null);setPages([])}} style={{ background:'none', border:'none', color:ink, cursor:'pointer', padding:'4px', borderRadius:'6px', display:'flex', alignItems:'center', flexShrink:0 }} aria-label="Remove file"><X size={14}/></button>
             </div>
 
-            {/* Mode toggle */}
-            <div style={{ display:'flex', background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'8px', padding:'3px' }}>
-              {[['text',<Type size={11}/>,'Text'],['image',<ImageIcon size={11}/>,'Image']].map(([m,icon,label])=>(
-                <button key={m} onClick={()=>setMode(m)} style={{ flex:1, display:'flex', alignItems:'center', justifyContent:'center', gap:'4px', padding:'6px', borderRadius:'6px', border:'none', cursor:'pointer', fontSize:'11px', fontWeight:600, background:mode===m?'var(--accent)':'transparent', color:mode===m?'#fff':'var(--text2)', transition:'all 0.15s' }}>{icon} {label}</button>
+            {/* Equal-width Text / Image mode tabs */}
+            <div style={{ display:'flex', gap:'8px' }}>
+              {[['text',<Type size={14}/>,'Text'],['image',<ImageIcon size={14}/>,'Image']].map(([m,icon,label])=>(
+                <button key={m} onClick={()=>setMode(m)} style={{ flex:1, height:'38px', display:'flex', alignItems:'center', justifyContent:'center', gap:'8px', padding:'0 12px', borderRadius:'6px', border:`1px solid ${mode===m?'var(--brand)':'var(--border)'}`, cursor:'pointer', fontSize:'13px', fontWeight:600, background:mode===m?'var(--brand)':'var(--bg3)', color:mode===m?'#fff':ink, transition:'all 0.15s' }}>{icon} {label}</button>
               ))}
             </div>
 
             {mode==='text' && <>
-              <Sec title="Text">
-                <div style={{ display:'flex', flexWrap:'wrap', gap:'3px' }}>
-                  {PRESET_TEXTS.map(t=><button key={t} onClick={()=>setText(t)} style={{ fontSize:'10px', padding:'2px 7px', borderRadius:'4px', border:`1px solid ${text===t?'var(--accent)':'var(--border)'}`, background:text===t?'rgba(234,88,12,0.15)':'var(--bg4)', color:text===t?'var(--accent2)':'var(--text3)', cursor:'pointer' }}>{t}</button>)}
+              <Sec title="Text" ink={ink} noBorder>
+                <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:'8px' }}>
+                  {PRESET_TEXTS.map(t=>(
+                    <button key={t} onClick={()=>setText(t)} style={{ height:'32px', fontSize:'10px', fontWeight:600, padding:'0 4px', borderRadius:'6px', border:`1px solid ${text===t?'var(--brand)':'var(--border)'}`, background:text===t?'rgba(249,115,22,0.18)':'var(--bg4)', color:ink, cursor:'pointer', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{t}</button>
+                  ))}
                 </div>
                 <input value={text} onChange={e=>setText(e.target.value)} placeholder="Custom text…"
-                  style={{ background:'var(--bg4)', color:'var(--text)', border:'1px solid var(--border)', borderRadius:'7px', padding:'6px 9px', fontSize:'12px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
+                  style={{ background:'var(--bg4)', color:ink, border:`1px solid ${text.trim()?'var(--brand)':'var(--border)'}`, borderRadius:'6px', padding:'8px 12px', fontSize:'13px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
               </Sec>
-              <Sec title="Font & Style">
-                <select value={font} onChange={e=>setFont(e.target.value)} style={{ width:'100%', background:'var(--bg4)', color:'var(--text)', border:'1px solid var(--border)', borderRadius:'6px', padding:'5px 9px', fontSize:'11px', outline:'none' }}>
+              <Sec title="Font & Style" ink={ink}>
+                <select value={font} onChange={e=>setFont(e.target.value)} style={{ width:'100%', height:'36px', background:'var(--bg4)', color:ink, border:'1px solid var(--border)', borderRadius:'6px', padding:'0 12px', fontSize:'13px', outline:'none' }}>
                   {FONTS.map(f=><option key={f} value={f}>{f}</option>)}
                 </select>
-                <div style={{ display:'flex', gap:'4px', alignItems:'center' }}>
+                <div style={{ display:'flex', gap:'8px', alignItems:'center' }}>
                   {[[bold,setBold,'B'],[italic,setItalic,'I'],[underline,setUnderline,'U']].map(([v,s,k])=>(
-                    <button key={k} onClick={()=>s(!v)} style={{ width:'28px', height:'28px', borderRadius:'5px', border:`1px solid ${v?'var(--accent)':'var(--border)'}`, background:v?'rgba(234,88,12,0.2)':'var(--bg4)', color:v?'var(--accent2)':'var(--text2)', cursor:'pointer', fontWeight:700, fontSize:'12px' }}>{k}</button>
+                    <button key={k} onClick={()=>s(!v)} style={{ width:'36px', height:'36px', flexShrink:0, borderRadius:'6px', border:`1px solid ${v?'var(--brand)':'var(--border)'}`, background:v?'rgba(249,115,22,0.2)':'var(--bg4)', color:ink, cursor:'pointer', fontWeight:700, fontSize:'14px', display:'flex', alignItems:'center', justifyContent:'center' }}>{k}</button>
                   ))}
-                  <div style={{ display:'flex', alignItems:'center', gap:'4px', flex:1, background:'var(--bg4)', border:'1px solid var(--border)', borderRadius:'5px', padding:'0 7px', height:'28px' }}>
-                    <span style={{ fontSize:'10px', color:'var(--text3)' }}>Color</span>
-                    <input type="color" value={color} onChange={e=>setColor(e.target.value)} style={{ width:'20px', height:'14px', padding:0, border:'none', borderRadius:'2px', cursor:'pointer', background:'none' }}/>
-                  </div>
+                  <label style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:'8px', flex:1, background:'var(--bg4)', border:'1px solid var(--border)', borderRadius:'6px', padding:'0 10px', height:'36px', cursor:'pointer' }}>
+                    <span style={{ fontSize:'12px', fontWeight:600, color:ink }}>Color</span>
+                    <input type="color" value={color} onChange={e=>setColor(e.target.value)} style={{ width:'28px', height:'20px', padding:0, border:'none', borderRadius:'4px', cursor:'pointer', background:'none' }}/>
+                  </label>
                 </div>
-                <Slider label="Size" value={fontSize} min={18} max={100} step={2} onChange={setFontSize} fmt={v=>`${v}pt`}/>
+                <Slider label="Size" value={fontSize} min={18} max={100} step={2} onChange={setFontSize} fmt={v=>`${v}pt`} ink={ink}/>
               </Sec>
             </>}
             {mode==='image' && (
-              <Sec title="Image">
+              <Sec title="Image" ink={ink} noBorder>
                 {!imageFile
-                  ? <div {...getImgProps()} style={{ background:'var(--bg4)', border:'1px dashed var(--border)', borderRadius:'8px', padding:'16px', textAlign:'center', cursor:'pointer' }}><input {...getImgInput()}/><ImageIcon size={14} color="var(--text3)" style={{ margin:'0 auto 5px', display:'block' }}/><p style={{ fontSize:'11px', color:'var(--text2)' }}>PNG / JPG / SVG</p></div>
-                  : <div style={{ display:'flex', alignItems:'center', gap:'7px', background:'var(--bg4)', border:'1px solid var(--accent)', borderRadius:'7px', padding:'6px' }}><img src={imageDataUrl} alt="wm" style={{ height:'22px', objectFit:'contain', background:'#fff', borderRadius:'3px', padding:'2px' }}/><span style={{ fontSize:'10px', color:'var(--text2)', flex:1, overflow:'hidden', textOverflow:'ellipsis' }}>{imageFile.name}</span><button onClick={()=>{setImageFile(null);setImageDataUrl(null)}} style={{ background:'none', border:'none', color:'var(--text3)', cursor:'pointer' }}>×</button></div>
+                  ? <div {...getImgProps()} style={{ background:'var(--bg4)', border:'1px dashed var(--border)', borderRadius:'6px', padding:'16px', textAlign:'center', cursor:'pointer' }}><input {...getImgInput()}/><ImageIcon size={16} color={ink} style={{ margin:'0 auto 8px', display:'block' }}/><p style={{ fontSize:'12px', color:ink, margin:0 }}>PNG / JPG / SVG</p></div>
+                  : <div style={{ display:'flex', alignItems:'center', gap:'8px', background:'var(--bg4)', border:'1px solid var(--brand)', borderRadius:'6px', padding:'8px' }}><img src={imageDataUrl} alt="wm" style={{ height:'24px', objectFit:'contain', background:'#fff', borderRadius:'4px', padding:'2px' }}/><span style={{ fontSize:'12px', color:ink, flex:1, overflow:'hidden', textOverflow:'ellipsis' }}>{imageFile.name}</span><button onClick={()=>{setImageFile(null);setImageDataUrl(null)}} style={{ background:'none', border:'none', color:ink, cursor:'pointer', borderRadius:'6px', padding:'4px' }}>×</button></div>
                 }
               </Sec>
             )}
-            <Sec title="Position">
-              <div style={{ display:'flex', gap:'10px', alignItems:'flex-start' }}>
-                <PosGrid value={tiled?null:position} onChange={p=>{setPosition(p);setTiled(false)}}/>
-                <div style={{ display:'flex', flexDirection:'column', gap:'5px' }}>
-                  <label style={{ display:'flex', alignItems:'center', gap:'4px', cursor:'pointer', fontSize:'10px', color:'var(--text2)' }}>
-                    <input type="checkbox" checked={tiled} onChange={e=>setTiled(e.target.checked)} style={{ accentColor:'var(--accent)' }}/> Tile
+            <Sec title="Position" ink={ink}>
+              <div style={{ display:'flex', gap:'16px', alignItems:'flex-start' }}>
+                <PosGrid value={tiled?null:position} onChange={p=>{setPosition(p);setTiled(false)}} ink={ink}/>
+                <div style={{ display:'flex', flexDirection:'column', gap:'8px', flex:1 }}>
+                  <label style={{ display:'flex', alignItems:'center', gap:'8px', cursor:'pointer', fontSize:'12px', fontWeight:600, color:ink, height:'36px' }}>
+                    <input type="checkbox" checked={tiled} onChange={e=>setTiled(e.target.checked)} style={{ accentColor:'var(--brand)', width:'15px', height:'15px' }}/> Tile
                   </label>
-                  <div style={{ display:'flex', gap:'2px' }}>
+                  <div style={{ display:'flex', gap:'8px' }}>
                     {[['over','↑'],['under','↓']].map(([v,icon])=>(
-                      <button key={v} onClick={()=>setLayer(v)} style={{ padding:'2px 5px', fontSize:'9px', borderRadius:'4px', border:`1px solid ${layer===v?'var(--accent)':'var(--border)'}`, background:layer===v?'rgba(234,88,12,0.15)':'var(--bg4)', color:layer===v?'var(--accent2)':'var(--text3)', cursor:'pointer' }}>{icon} {v}</button>
+                      <button key={v} onClick={()=>setLayer(v)} style={{ flex:1, height:'32px', fontSize:'12px', fontWeight:600, borderRadius:'6px', border:`1px solid ${layer===v?'var(--brand)':'var(--border)'}`, background:layer===v?'rgba(249,115,22,0.18)':'var(--bg4)', color:ink, cursor:'pointer' }}>{icon} {v}</button>
                     ))}
                   </div>
                 </div>
               </div>
             </Sec>
-            <Sec title="Appearance">
-              <Slider label="Opacity" value={opacity} min={0.03} max={0.7} step={0.01} onChange={setOpacity} fmt={v=>`${Math.round(v*100)}%`}/>
-              {!tiled && <Slider label="Rotation" value={rotation} min={-90} max={90} step={5} onChange={setRotation} fmt={v=>`${v}°`}/>}
+            <Sec title="Appearance" ink={ink}>
+              <Slider label="Opacity" value={opacity} min={0.03} max={0.7} step={0.01} onChange={setOpacity} fmt={v=>`${Math.round(v*100)}%`} ink={ink}/>
+              {!tiled && <Slider label="Rotation" value={rotation} min={-90} max={90} step={5} onChange={setRotation} fmt={v=>`${v}°`} ink={ink}/>}
             </Sec>
-            <Sec title="Apply to Pages">
-              <div style={{ display:'flex', gap:'3px', flexWrap:'wrap' }}>
+            <Sec title="Apply to Pages" ink={ink}>
+              <div style={{ display:'flex', gap:'8px', flexWrap:'wrap' }}>
                 {['all','odd','even','first','last'].map(o=>(
-                  <button key={o} onClick={()=>setPageRange(o)} style={{ padding:'3px 7px', fontSize:'10px', fontWeight:600, borderRadius:'5px', border:`1px solid ${pageRange===o?'var(--accent)':'var(--border)'}`, background:pageRange===o?'rgba(234,88,12,0.15)':'var(--bg4)', color:pageRange===o?'var(--accent2)':'var(--text3)', cursor:'pointer', textTransform:'capitalize' }}>{o}</button>
+                  <button key={o} onClick={()=>setPageRange(o)} style={{ padding:'6px 10px', fontSize:'11px', fontWeight:600, borderRadius:'6px', border:`1px solid ${pageRange===o?'var(--brand)':'var(--border)'}`, background:pageRange===o?'rgba(249,115,22,0.18)':'var(--bg4)', color:ink, cursor:'pointer', textTransform:'capitalize' }}>{o}</button>
                 ))}
               </div>
               <input value={pageRange} onChange={e=>setPageRange(e.target.value)} placeholder="e.g. 1-3, 5"
-                style={{ background:'var(--bg4)', color:'var(--text)', border:'1px solid var(--border)', borderRadius:'6px', padding:'5px 9px', fontSize:'11px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
-              <p style={{ fontSize:'10px', color:'var(--text3)', margin:0 }}>Pages outside range show clean in preview</p>
+                style={{ background:'var(--bg4)', color:ink, border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', fontSize:'12px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
+              <p style={{ fontSize:'11px', color:ink, margin:0 }}>Pages outside range show clean in preview</p>
             </Sec>
-            {errMsg && <div style={{ display:'flex', gap:'6px', background:'rgba(229,83,75,0.1)', border:'1px solid rgba(229,83,75,0.3)', borderRadius:'7px', padding:'8px 10px', fontSize:'10px', color:'var(--red)' }}><AlertCircle size={11} style={{ flexShrink:0, marginTop:'1px' }}/> {errMsg}</div>}
-            <div style={{ height:'65px', flexShrink:0 }}/>
+            {errMsg && <div style={{ display:'flex', gap:'8px', background:'rgba(229,83,75,0.1)', border:'1px solid rgba(229,83,75,0.3)', borderRadius:'6px', padding:'8px 12px', fontSize:'11px', color:'var(--red)' }}><AlertCircle size={12} style={{ flexShrink:0, marginTop:'1px' }}/> {errMsg}</div>}
+            <button onClick={apply}
+              disabled={!file||(mode==='text'&&!text.trim())||(mode==='image'&&!imageFile)||status==='loading'}
+              style={{ width:'100%', height:'42px', flexShrink:0, marginTop:'auto', display:'flex', alignItems:'center', justifyContent:'center', gap:'8px', borderRadius:'6px', border:'none', background:status==='done'?'var(--green)':status==='loading'?'var(--bg3)':'var(--brand)', color:'#fff', fontWeight:700, fontSize:'13px', cursor:'pointer', transition:'all 0.2s' }}>
+              {status==='loading'?<><Loader2 size={14} className="spin"/> Processing {pct}%</>:status==='done'?<><CheckCircle size={14}/> Downloaded!</>:<><Download size={14}/> Download Watermarked PDF</>}
+            </button>
           </div>
 
-          {/* ━━ Panel 2: Thumbnail strip (110px) — scrolls independently ━━ */}
-          <div style={{ width:'110px', flexShrink:0, borderRight:'1px solid var(--border)', background:'var(--bg2)', overflowY:'auto', display:'flex', flexDirection:'column' }}>
-            <div style={{ padding:'6px 8px', borderBottom:'1px solid var(--border)', fontSize:'9px', fontWeight:700, color:'var(--text3)', textTransform:'uppercase', letterSpacing:'.06em', position:'sticky', top:0, background:'var(--bg2)', zIndex:1, display:'flex', alignItems:'center', gap:'4px' }}>
-              Pages {loading && <Loader2 size={9} className="spin"/>}
+          {/* ━━ Panel 2: Thumbnail strip (168px) — scrolls independently ━━ */}
+          <div style={{ width:'168px', flexShrink:0, borderRight:'1px solid var(--border)', background:'var(--bg2)', overflowY:'auto', display:'flex', flexDirection:'column', gap:'8px', padding:'8px' }}>
+            <div style={{ padding:'6px 4px', borderBottom:'1px solid var(--border)', fontSize:'11px', fontWeight:700, color:ink, textTransform:'uppercase', letterSpacing:'.06em', position:'sticky', top:0, background:'var(--bg2)', zIndex:1, display:'flex', alignItems:'center', justifyContent:'center', gap:'6px' }}>
+              Pages {loading && <Loader2 size={11} className="spin"/>}
             </div>
             {pages.map(p=>{
               const sel=isPageSelected(p.page,pages.length,pageRange)
+              const active=activePage===p.page
               return (
                 <div key={p.page} onClick={()=>setActivePage(p.page)}
-                  style={{ padding:'6px', cursor:'pointer', background:activePage===p.page?'rgba(234,88,12,0.12)':'transparent', borderBottom:'1px solid var(--border)', position:'relative', transition:'background 0.1s' }}>
-                  <div style={{ border:`2px solid ${activePage===p.page?'var(--accent)':'var(--border)'}`, borderRadius:'4px', overflow:'hidden' }}>
+                  style={{ padding:'4px', borderRadius:'6px', cursor:'pointer', background:active?'rgba(249,115,22,0.12)':'transparent', position:'relative', transition:'background 0.1s' }}>
+                  <div style={{ border:`2px solid ${active?'var(--brand)':'var(--border)'}`, borderRadius:'6px', overflow:'hidden' }}>
                     <img src={p.img} alt={`p${p.page}`} style={{ width:'100%', display:'block', opacity:sel?1:0.4 }}/>
                   </div>
-                  <span style={{ fontSize:'9px', color:activePage===p.page?'var(--accent2)':'var(--text3)', display:'block', textAlign:'center', marginTop:'2px' }}>p.{p.page}</span>
-                  {!sel && <div style={{ position:'absolute', top:'8px', right:'8px', background:'rgba(0,0,0,0.6)', color:'#aaa', fontSize:'8px', borderRadius:'2px', padding:'1px 3px' }}>skip</div>}
+                  <span style={{ fontSize:'11px', fontWeight:active?700:500, color:active?'var(--brand)':ink, display:'block', textAlign:'center', marginTop:'6px' }}>p.{p.page}</span>
+                  {!sel && <div style={{ position:'absolute', top:'12px', right:'12px', background:'rgba(0,0,0,0.75)', color:'#fff', fontSize:'9px', borderRadius:'4px', padding:'2px 4px' }}>skip</div>}
                 </div>
               )
             })}
@@ -276,56 +284,46 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
           {/* ━━ Panel 3: Large preview workspace — scrolls independently ━━ */}
           <div style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden', background:'var(--bg3)' }}>
             {/* Workspace header */}
-            <div style={{ padding:'8px 16px', borderBottom:'1px solid var(--border)', background:'var(--bg2)', display:'flex', alignItems:'center', gap:'10px', flexShrink:0 }}>
-              <span style={{ fontSize:'12px', color:'var(--text)', fontWeight:600 }}>Page {activePage} of {pages.length}</span>
-              <span style={{ fontSize:'11px', color:isPageSelected(activePage,pages.length,pageRange)?'var(--green)':'var(--text3)' }}>
+            <div style={{ padding:'8px 16px', borderBottom:'1px solid var(--border)', background:'var(--bg2)', display:'flex', alignItems:'center', gap:'12px', flexShrink:0 }}>
+              <span style={{ fontSize:'13px', color:ink, fontWeight:600 }}>Page {activePage} of {pages.length}</span>
+              <span style={{ fontSize:'12px', color:isPageSelected(activePage,pages.length,pageRange)?'var(--green)':ink }}>
                 {isPageSelected(activePage,pages.length,pageRange)?'● watermark applied':'○ no watermark'}
               </span>
-              {previewing && <span style={{ fontSize:'11px', color:'var(--accent2)', marginLeft:'auto' }}>● updating…</span>}
-              <div style={{ display:'flex', gap:'5px', marginLeft:previewing?'0':'auto' }}>
+              {previewing && <span style={{ fontSize:'12px', color:'var(--brand)', marginLeft:'auto' }}>● updating…</span>}
+              <div style={{ display:'flex', gap:'8px', marginLeft:previewing?'0':'auto' }}>
                 <button onClick={()=>setActivePage(p=>Math.max(1,p-1))} disabled={activePage<=1}
-                  style={{ width:'26px', height:'26px', borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg3)', color:'var(--text2)', cursor:activePage<=1?'not-allowed':'pointer', display:'flex', alignItems:'center', justifyContent:'center', opacity:activePage<=1?0.4:1 }}>
-                  <ChevronLeft size={12}/>
+                  style={{ width:'32px', height:'32px', borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg3)', color:ink, cursor:activePage<=1?'not-allowed':'pointer', display:'flex', alignItems:'center', justifyContent:'center', opacity:activePage<=1?0.4:1 }}>
+                  <ChevronLeft size={14}/>
                 </button>
                 <button onClick={()=>setActivePage(p=>Math.min(pages.length,p+1))} disabled={activePage>=pages.length}
-                  style={{ width:'26px', height:'26px', borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg3)', color:'var(--text2)', cursor:activePage>=pages.length?'not-allowed':'pointer', display:'flex', alignItems:'center', justifyContent:'center', opacity:activePage>=pages.length?0.4:1 }}>
-                  <ChevronRight size={12}/>
+                  style={{ width:'32px', height:'32px', borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg3)', color:ink, cursor:activePage>=pages.length?'not-allowed':'pointer', display:'flex', alignItems:'center', justifyContent:'center', opacity:activePage>=pages.length?0.4:1 }}>
+                  <ChevronRight size={14}/>
                 </button>
               </div>
             </div>
 
-            {/* Preview — only this div scrolls, image constrained to fit screen */}
-            <div style={{ flex:1, overflowY:'auto', padding:'20px', display:'flex', alignItems:'flex-start', justifyContent:'center', minHeight:0 }}>
+            {/* Preview — fills available workspace cleanly */}
+            <div style={{ flex:1, overflowY:'auto', padding:'16px 24px', display:'flex', alignItems:'flex-start', justifyContent:'center', minHeight:0 }}>
               {!pages.length ? (
-                <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', width:'100%', height:'100%', color:'var(--text3)' }}>
-                  <Loader2 size={26} color="var(--accent)" className="spin" style={{ marginBottom:'10px' }}/><p style={{ fontSize:'12px' }}>Loading pages…</p>
+                <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', width:'100%', height:'100%', color:ink }}>
+                  <Loader2 size={26} color="var(--brand)" className="spin" style={{ marginBottom:'10px' }}/><p style={{ fontSize:'13px', color:ink }}>Loading pages…</p>
                 </div>
               ) : (
-                <div style={{ textAlign:'center', width:'100%' }}>
-                  <p style={{ fontSize:'11px', color:'var(--text3)', marginBottom:'10px' }}>
+                <div style={{ textAlign:'center', width:'100%', display:'flex', flexDirection:'column', alignItems:'center' }}>
+                  <p style={{ fontSize:'12px', color:ink, marginBottom:'12px', fontWeight:500 }}>
                     Live preview — page {activePage}
-                    {!isPageSelected(activePage,pages.length,pageRange) && <span style={{ marginLeft:'5px' }}>(not in range)</span>}
+                    {!isPageSelected(activePage,pages.length,pageRange) && <span style={{ marginLeft:'6px' }}>(not in range)</span>}
                   </p>
                   {preview
                     ? <img src={preview} alt="preview"
-                        style={{ maxWidth:'520px', maxHeight:'calc(100vh - 210px)', width:'100%', objectFit:'contain', boxShadow:'0 6px 40px rgba(0,0,0,0.6)', borderRadius:'4px', background:'#fff', display:'block', margin:'0 auto' }}/>
-                    : <div style={{ display:'flex', justifyContent:'center', paddingTop:'40px' }}><Loader2 size={20} className="spin" color="var(--accent2)" style={{ opacity:0.5 }}/></div>
+                        style={{ maxWidth:'520px', maxHeight:'calc(100vh - 210px)', width:'100%', objectFit:'contain', boxShadow:'0 6px 40px rgba(0,0,0,0.6)', borderRadius:'6px', background:'#fff', display:'block', margin:'0 auto' }}/>
+                    : <div style={{ display:'flex', justifyContent:'center', paddingTop:'40px' }}><Loader2 size={20} className="spin" color="var(--brand)" style={{ opacity:0.5 }}/></div>
                   }
-                  <div style={{ height:'65px' }}/>
                 </div>
               )}
             </div>
           </div>
         </div>
-      )}
-
-      {/* Floating download button */}
-      {file && (
-        <button onClick={apply}
-          disabled={!file||(mode==='text'&&!text.trim())||(mode==='image'&&!imageFile)||status==='loading'}
-          style={{ position:'fixed', bottom:'20px', right:'20px', zIndex:9000, display:'flex', alignItems:'center', gap:'8px', padding:'11px 20px', borderRadius:'50px', border:'none', background:status==='done'?'var(--green)':status==='loading'?'var(--bg3)':'var(--accent)', color:status==='loading'?'var(--text2)':'#fff', fontWeight:700, fontSize:'13px', cursor:'pointer', boxShadow:'0 4px 18px rgba(234,88,12,0.4),0 2px 6px rgba(0,0,0,0.4)', transition:'all 0.2s' }}>
-          {status==='loading'?<><Loader2 size={13} className="spin"/> Processing {pct}%</>:status==='done'?<><CheckCircle size={13}/> Downloaded!</>:<><Download size={13}/> Download Watermarked PDF</>}
-        </button>
       )}
     </div>
   )

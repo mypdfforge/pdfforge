@@ -33,7 +33,7 @@ function useGoogleFonts() {
 }
 
 // ── Draw tab ──────────────────────────────────────────────────────────────────
-function DrawTab({ onSig }) {
+function DrawTab({ onSig, ink }) {
   const cvRef   = useRef(null)
   const drawing = useRef(false)
   const [hasStrokes, setHasStrokes] = useState(false)
@@ -51,19 +51,19 @@ function DrawTab({ onSig }) {
 
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:'8px' }}>
-      <div style={{ position:'relative', borderRadius:'8px', overflow:'hidden', border:'1.5px solid var(--border)' }}>
-        <canvas ref={cvRef} width={230} height={90}
+      <div style={{ position:'relative', borderRadius:'6px', overflow:'hidden', border:'1.5px solid var(--border)' }}>
+        <canvas ref={cvRef} width={280} height={96}
           style={{ display:'block', background:'#fff', cursor:'crosshair', touchAction:'none', width:'100%' }}
           onMouseDown={start} onMouseMove={move} onMouseUp={stop} onMouseLeave={stop}
           onTouchStart={start} onTouchMove={move} onTouchEnd={stop}/>
-        {!hasStrokes && <p style={{ position:'absolute', top:'50%', left:'50%', transform:'translate(-50%,-50%)', fontSize:'11px', color:'#bbb', pointerEvents:'none', textAlign:'center', width:'100%' }}>Draw here</p>}
+        {!hasStrokes && <p style={{ position:'absolute', top:'50%', left:'50%', transform:'translate(-50%,-50%)', fontSize:'11px', color:'#888', pointerEvents:'none', textAlign:'center', width:'100%' }}>Draw here</p>}
       </div>
-      <div style={{ display:'flex', gap:'6px' }}>
-        <button onClick={clear} style={{ flex:1, padding:'6px', borderRadius:'7px', border:'1px solid var(--border)', background:'var(--bg4)', color:'var(--text3)', cursor:'pointer', fontSize:'11px', display:'flex', alignItems:'center', justifyContent:'center', gap:'4px' }}>
-          <Trash2 size={10}/> Clear
+      <div style={{ display:'flex', gap:'8px' }}>
+        <button onClick={clear} style={{ flex:1, height:'34px', borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg4)', color:ink, cursor:'pointer', fontSize:'12px', fontWeight:600, display:'flex', alignItems:'center', justifyContent:'center', gap:'6px' }}>
+          <Trash2 size={12}/> Clear
         </button>
         <button onClick={() => onSig(cvRef.current.toDataURL('image/png'))} disabled={!hasStrokes}
-          style={{ flex:2, padding:'6px', borderRadius:'7px', border:'none', background:hasStrokes?'var(--accent)':'var(--bg4)', color:hasStrokes?'#fff':'var(--text3)', cursor:hasStrokes?'pointer':'not-allowed', fontSize:'11px', fontWeight:700 }}>
+          style={{ flex:2, height:'34px', borderRadius:'6px', border:'none', background:hasStrokes?'var(--brand)':'var(--bg4)', color:hasStrokes?'#fff':ink, cursor:hasStrokes?'pointer':'not-allowed', fontSize:'12px', fontWeight:700 }}>
           Use This
         </button>
       </div>
@@ -72,7 +72,7 @@ function DrawTab({ onSig }) {
 }
 
 // ── Type tab ──────────────────────────────────────────────────────────────────
-function TypeTab({ onSig }) {
+function TypeTab({ onSig, ink }) {
   useGoogleFonts()
   const [text, setText] = useState('')
   const [sel,  setSel]  = useState(0)
@@ -87,17 +87,17 @@ function TypeTab({ onSig }) {
   }
 
   return (
-    <div style={{ display:'flex', flexDirection:'column', gap:'7px' }}>
+    <div style={{ display:'flex', flexDirection:'column', gap:'8px' }}>
       <input value={text} onChange={e=>setText(e.target.value)} placeholder="Type your name…"
-        style={{ background:'var(--bg4)', color:'var(--text)', border:'1px solid var(--border)', borderRadius:'7px', padding:'7px 10px', fontSize:'12px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
+        style={{ background:'var(--bg4)', color:ink, border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', fontSize:'12px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
       {HANDWRITING_FONTS.map((f,i) => (
         <button key={f.name} onClick={() => setSel(i)}
-          style={{ padding:'8px 10px', borderRadius:'8px', textAlign:'left', cursor:'pointer', border:`2px solid ${sel===i?'var(--accent)':'var(--border)'}`, background:sel===i?'rgba(234,88,12,0.08)':'var(--bg4)', color:'#111', fontFamily:f.css, fontSize:'18px' }}>
+          style={{ padding:'8px 12px', borderRadius:'6px', textAlign:'left', cursor:'pointer', border:`2px solid ${sel===i?'var(--brand)':'var(--border)'}`, background:sel===i?'rgba(249,115,22,0.12)':'#fff', color:'#111', fontFamily:f.css, fontSize:'18px' }}>
           {text || 'Signature'}
         </button>
       ))}
       <button onClick={confirm} disabled={!text.trim()}
-        style={{ padding:'7px', borderRadius:'7px', border:'none', background:text.trim()?'var(--accent)':'var(--bg4)', color:text.trim()?'#fff':'var(--text3)', cursor:text.trim()?'pointer':'not-allowed', fontWeight:700, fontSize:'11px' }}>
+        style={{ height:'34px', borderRadius:'6px', border:'none', background:text.trim()?'var(--brand)':'var(--bg4)', color:text.trim()?'#fff':ink, cursor:text.trim()?'pointer':'not-allowed', fontWeight:700, fontSize:'12px' }}>
         Use This
       </button>
     </div>
@@ -105,15 +105,15 @@ function TypeTab({ onSig }) {
 }
 
 // ── Upload tab ────────────────────────────────────────────────────────────────
-function UploadTab({ onSig }) {
+function UploadTab({ onSig, ink }) {
   const onDrop = useCallback(a => { const r=new FileReader(); r.onload=e=>onSig(e.target.result); r.readAsDataURL(a[0]) }, [onSig])
   const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, accept:{'image/*':[]}, maxFiles:1 })
   return (
-    <div {...getRootProps()} style={{ background:isDragActive?'rgba(234,88,12,0.08)':'var(--bg4)', border:`2px dashed ${isDragActive?'var(--accent)':'var(--border)'}`, borderRadius:'8px', padding:'18px', textAlign:'center', cursor:'pointer' }}>
+    <div {...getRootProps()} style={{ background:isDragActive?'rgba(249,115,22,0.08)':'var(--bg4)', border:`2px dashed ${isDragActive?'var(--brand)':'var(--border)'}`, borderRadius:'6px', padding:'16px', textAlign:'center', cursor:'pointer' }}>
       <input {...getInputProps()}/>
-      <ImageIcon size={16} color="var(--accent2)" style={{ display:'block', margin:'0 auto 6px' }}/>
-      <p style={{ fontSize:'11px', color:'var(--text2)', fontWeight:500 }}>PNG / JPG / SVG</p>
-      <p style={{ fontSize:'10px', color:'var(--text3)', marginTop:'3px' }}>Transparent bg preferred</p>
+      <ImageIcon size={16} color="var(--brand)" style={{ display:'block', margin:'0 auto 8px' }}/>
+      <p style={{ fontSize:'12px', color:ink, fontWeight:600, margin:0 }}>PNG / JPG / SVG</p>
+      <p style={{ fontSize:'11px', color:ink, marginTop:'4px', opacity:0.85 }}>Transparent bg preferred</p>
     </div>
   )
 }
@@ -247,6 +247,8 @@ export default function SignPDFPage({ onBack, dark, onToggleTheme, onGoHome, sho
     } catch(e) { setErrMsg(e.response?.data?.detail||e.message||'Sign failed'); setStatus('idle') }
   }
 
+  const ink = dark ? '#FFFFFF' : 'var(--text)'
+
   // ─────────────────────────────────────────────────────────────────────────────
   return (
     <div style={{ height:'100vh', background:'var(--bg)', display:'flex', flexDirection:'column', overflow:'hidden' }}>
@@ -258,11 +260,11 @@ export default function SignPDFPage({ onBack, dark, onToggleTheme, onGoHome, sho
       {!file ? (
         <div style={{ flex:1, display:'flex', alignItems:'center', justifyContent:'center', padding:'40px' }}>
           <div style={{ maxWidth:'460px', width:'100%' }}>
-            <div {...getRootProps()} style={{ background:isDragActive?'rgba(234,88,12,0.08)':'var(--bg2)', border:`2px dashed ${isDragActive?'var(--accent)':'var(--border)'}`, borderRadius:'16px', padding:'56px 40px', textAlign:'center', cursor:'pointer' }}>
+            <div {...getRootProps()} style={{ background:isDragActive?'rgba(249,115,22,0.08)':'var(--bg2)', border:`2px dashed ${isDragActive?'var(--brand)':'var(--border)'}`, borderRadius:'16px', padding:'56px 40px', textAlign:'center', cursor:'pointer' }}>
               <input {...getInputProps()}/>
               <div style={{ fontSize:'38px', marginBottom:'14px', opacity:0.5 }}>✍</div>
-              <p style={{ color:'var(--text)', fontWeight:600, fontSize:'15px', marginBottom:'7px' }}>Drop your PDF here</p>
-              <p style={{ color:'var(--text3)', fontSize:'12px' }}>or click to browse</p>
+              <p style={{ color:ink, fontWeight:600, fontSize:'15px', marginBottom:'7px' }}>Drop your PDF here</p>
+              <p style={{ color:ink, fontSize:'12px', opacity:0.85 }}>or click to browse</p>
             </div>
           </div>
         </div>
@@ -270,65 +272,65 @@ export default function SignPDFPage({ onBack, dark, onToggleTheme, onGoHome, sho
         /* 3-panel: settings | thumbnail strip | interactive preview */
         <div style={{ display:'flex', flex:1, overflow:'hidden', minHeight:0 }}>
 
-          {/* ━━ Panel 1: Settings (255px) — scrolls independently ━━ */}
-          <div style={{ width:'255px', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'12px', display:'flex', flexDirection:'column', gap:'8px', background:'var(--bg2)' }}>
+          {/* ━━ Panel 1: Settings (312px, 8px grid) — scrolls independently ━━ */}
+          <div style={{ width:'312px', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'16px', display:'flex', flexDirection:'column', gap:'16px', background:'var(--bg2)' }}>
 
             {/* File chip */}
-            <div style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'8px', padding:'6px 10px', display:'flex', alignItems:'center', justifyContent:'space-between' }}>
-              <span style={{ display:'flex', alignItems:'center', gap:'6px', fontSize:'11px', color:'var(--text)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
-                <FileText size={13} color="var(--brand)" style={{ flexShrink:0 }} />
+            <div style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', display:'flex', alignItems:'center', justifyContent:'space-between', gap:'8px' }}>
+              <span style={{ display:'flex', alignItems:'center', gap:'8px', fontSize:'12px', fontWeight:500, color:ink, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
+                <FileText size={14} color="var(--brand)" style={{ flexShrink:0 }} />
                 <span style={{ overflow:'hidden', textOverflow:'ellipsis' }}>{file.name}</span>
               </span>
-              <button onClick={()=>{setFile(null);setPages([]);setSigData(null);setSigsByPage({})}} style={{ background:'none', border:'none', color:'var(--text3)', cursor:'pointer', padding:'2px', display:'flex', alignItems:'center', flexShrink:0 }} aria-label="Remove file"><X size={13}/></button>
+              <button onClick={()=>{setFile(null);setPages([]);setSigData(null);setSigsByPage({})}} style={{ background:'none', border:'none', color:ink, cursor:'pointer', padding:'4px', borderRadius:'6px', display:'flex', alignItems:'center', flexShrink:0 }} aria-label="Remove file"><X size={14}/></button>
             </div>
 
             {/* Signature creator */}
-            <div style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'10px', padding:'11px 12px', display:'flex', flexDirection:'column', gap:'8px' }}>
-              <p style={{ fontSize:'10px', fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text3)', margin:0 }}>Create Signature</p>
-              <div style={{ display:'flex', gap:'3px', background:'var(--bg4)', borderRadius:'7px', padding:'2px' }}>
+            <div style={{ display:'flex', flexDirection:'column', gap:'8px' }}>
+              <p style={{ fontSize:'12px', fontWeight:700, letterSpacing:'.04em', color:ink, margin:0 }}>Create Signature</p>
+              <div style={{ display:'flex', gap:'8px' }}>
                 {TABS.map(t=>(
                   <button key={t.id} onClick={()=>setTab(t.id)}
-                    style={{ flex:1, display:'flex', alignItems:'center', justifyContent:'center', gap:'4px', padding:'5px 3px', borderRadius:'5px', border:'none', cursor:'pointer', fontSize:'10px', fontWeight:600, background:tab===t.id?'var(--accent)':'transparent', color:tab===t.id?'#fff':'var(--text2)', transition:'all 0.15s' }}>
+                    style={{ flex:1, height:'38px', display:'flex', alignItems:'center', justifyContent:'center', gap:'6px', padding:'0 8px', borderRadius:'6px', border:`1px solid ${tab===t.id?'var(--brand)':'var(--border)'}`, cursor:'pointer', fontSize:'12px', fontWeight:600, background:tab===t.id?'var(--brand)':'var(--bg3)', color:tab===t.id?'#fff':ink, transition:'all 0.15s' }}>
                     {t.icon} {t.label}
                   </button>
                 ))}
               </div>
-              {tab==='draw'   && <DrawTab   onSig={setSigData}/>}
-              {tab==='type'   && <TypeTab   onSig={setSigData}/>}
-              {tab==='upload' && <UploadTab onSig={setSigData}/>}
+              {tab==='draw'   && <DrawTab   onSig={setSigData} ink={ink}/>}
+              {tab==='type'   && <TypeTab   onSig={setSigData} ink={ink}/>}
+              {tab==='upload' && <UploadTab onSig={setSigData} ink={ink}/>}
             </div>
 
             {/* Signature ready + Place button */}
             {sigData && (
-              <div style={{ background:'var(--bg3)', border:'1px solid var(--accent)', borderRadius:'10px', padding:'10px 12px', display:'flex', flexDirection:'column', gap:'7px' }}>
+              <div style={{ borderTop:'1px solid var(--border)', paddingTop:'16px', display:'flex', flexDirection:'column', gap:'8px' }}>
                 <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
-                  <p style={{ fontSize:'10px', fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--accent2)', margin:0 }}>✓ Ready</p>
-                  <button onClick={()=>setSigData(null)} style={{ background:'none', border:'none', color:'var(--text3)', cursor:'pointer', fontSize:'13px' }}>×</button>
+                  <p style={{ fontSize:'12px', fontWeight:700, letterSpacing:'.04em', color:'var(--brand)', margin:0 }}>✓ Ready</p>
+                  <button onClick={()=>setSigData(null)} style={{ background:'none', border:'none', color:ink, cursor:'pointer', fontSize:'14px', borderRadius:'6px', padding:'2px 6px' }}>×</button>
                 </div>
-                <img src={sigData} alt="sig" style={{ maxHeight:'32px', objectFit:'contain', background:'#fff', borderRadius:'4px', padding:'3px' }}/>
+                <img src={sigData} alt="sig" style={{ maxHeight:'36px', objectFit:'contain', background:'#fff', borderRadius:'6px', padding:'4px' }}/>
                 <button onClick={placeSignature}
-                  style={{ display:'flex', alignItems:'center', justifyContent:'center', gap:'5px', padding:'7px', borderRadius:'7px', border:'none', background:'var(--accent)', color:'#fff', fontWeight:700, fontSize:'11px', cursor:'pointer' }}>
-                  <Plus size={12}/> Place on Page {activePage}
+                  style={{ height:'38px', display:'flex', alignItems:'center', justifyContent:'center', gap:'6px', padding:'0 12px', borderRadius:'6px', border:'none', background:'var(--brand)', color:'#fff', fontWeight:700, fontSize:'12px', cursor:'pointer' }}>
+                  <Plus size={14}/> Place on Page {activePage}
                 </button>
-                <p style={{ fontSize:'10px', color:'var(--text3)', margin:0, lineHeight:1.4 }}>Drag to position · resize corner · click ✓ Done to lock</p>
+                <p style={{ fontSize:'11px', color:ink, margin:0, lineHeight:1.4 }}>Drag to position · resize corner · click ✓ Done to lock</p>
               </div>
             )}
 
             {/* Saved sigs summary */}
             {totalLocked > 0 && (
-              <div style={{ background:'var(--bg3)', border:'1px solid var(--green)', borderRadius:'10px', padding:'10px 12px', display:'flex', flexDirection:'column', gap:'5px' }}>
-                <p style={{ fontSize:'10px', fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--green)', margin:0 }}>
+              <div style={{ borderTop:'1px solid var(--border)', paddingTop:'16px', display:'flex', flexDirection:'column', gap:'8px' }}>
+                <p style={{ fontSize:'12px', fontWeight:700, letterSpacing:'.04em', color:'var(--green)', margin:0 }}>
                   ✓ {totalLocked} Signature{totalLocked!==1?'s':''} Saved
                 </p>
                 {Object.entries(sigsByPage).flatMap(([pg,sigs])=>
                   sigs.filter(s=>s.locked).map(s=>(
-                    <div key={s.id} style={{ display:'flex', alignItems:'center', gap:'5px', fontSize:'10px', color:'var(--text2)' }}>
-                      <Lock size={9} color="var(--green)"/>
+                    <div key={s.id} style={{ display:'flex', alignItems:'center', gap:'8px', fontSize:'12px', color:ink }}>
+                      <Lock size={11} color="var(--green)"/>
                       <span style={{ flex:1 }}>Page {pg}</span>
                       <button onClick={()=>{setActivePage(Number(pg));unlockSig(Number(pg),s.id)}}
-                        style={{ fontSize:'10px', background:'none', border:'1px solid var(--border)', borderRadius:'3px', color:'var(--text3)', cursor:'pointer', padding:'1px 5px' }}>Edit</button>
+                        style={{ fontSize:'11px', fontWeight:600, background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'6px', color:ink, cursor:'pointer', padding:'4px 8px' }}>Edit</button>
                       <button onClick={()=>deleteSig(Number(pg),s.id)}
-                        style={{ fontSize:'10px', background:'none', border:'1px solid rgba(229,83,75,0.3)', borderRadius:'3px', color:'var(--red)', cursor:'pointer', padding:'1px 5px' }}>×</button>
+                        style={{ fontSize:'11px', fontWeight:600, background:'none', border:'1px solid rgba(229,83,75,0.4)', borderRadius:'6px', color:'var(--red)', cursor:'pointer', padding:'4px 8px' }}>×</button>
                     </div>
                   ))
                 )}
@@ -336,11 +338,11 @@ export default function SignPDFPage({ onBack, dark, onToggleTheme, onGoHome, sho
             )}
 
             {/* Steps */}
-            <div style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'10px', padding:'10px 12px' }}>
-              <p style={{ fontSize:'10px', fontWeight:700, letterSpacing:'.07em', textTransform:'uppercase', color:'var(--text3)', margin:'0 0 5px' }}>Steps</p>
-              <ol style={{ fontSize:'10px', color:'var(--text2)', paddingLeft:'13px', margin:0, lineHeight:1.8 }}>
+            <div style={{ borderTop:'1px solid var(--border)', paddingTop:'16px' }}>
+              <p style={{ fontSize:'12px', fontWeight:700, letterSpacing:'.04em', color:ink, margin:'0 0 8px' }}>Steps</p>
+              <ol style={{ fontSize:'11px', color:ink, paddingLeft:'16px', margin:0, lineHeight:1.8 }}>
                 <li>Draw / type / upload signature</li>
-                <li>Click <strong style={{ color:'var(--accent2)' }}>Place on Page N</strong></li>
+                <li>Click <strong style={{ color:'var(--brand)' }}>Place on Page N</strong></li>
                 <li>Drag to position · resize corner</li>
                 <li>Click <strong style={{ color:'var(--green)' }}>✓ Done</strong> to lock</li>
                 <li>Repeat for more sigs / pages</li>
@@ -349,30 +351,44 @@ export default function SignPDFPage({ onBack, dark, onToggleTheme, onGoHome, sho
             </div>
 
             {errMsg && (
-              <div style={{ display:'flex', gap:'6px', background:'rgba(229,83,75,0.1)', border:'1px solid rgba(229,83,75,0.3)', borderRadius:'7px', padding:'8px 10px', fontSize:'10px', color:'var(--red)', lineHeight:1.4 }}>
-                <AlertCircle size={11} style={{ flexShrink:0, marginTop:'1px' }}/> {errMsg}
+              <div style={{ display:'flex', gap:'8px', background:'rgba(229,83,75,0.1)', border:'1px solid rgba(229,83,75,0.3)', borderRadius:'6px', padding:'8px 12px', fontSize:'11px', color:'var(--red)', lineHeight:1.4 }}>
+                <AlertCircle size={12} style={{ flexShrink:0, marginTop:'1px' }}/> {errMsg}
               </div>
             )}
-            <div style={{ height:'65px', flexShrink:0 }}/>
+            <button onClick={apply} disabled={status==='loading'}
+              style={{ width:'100%', height:'42px', flexShrink:0, marginTop:'auto',
+                display:'flex', alignItems:'center', justifyContent:'center', gap:'8px',
+                borderRadius:'6px', border:'none',
+                background: status==='done'?'var(--green)':status==='loading'?'var(--bg3)':totalLocked>0?'var(--brand)':'var(--bg3)',
+                color: '#fff',
+                fontWeight:700, fontSize:'13px',
+                cursor: totalLocked===0?'not-allowed':'pointer',
+                transition:'all 0.2s', opacity:totalLocked===0?0.5:1 }}>
+              {status==='loading' ? <><Loader2 size={14} className="spin"/> Signing {pct}%</>
+                : status==='done' ? <><CheckCircle size={14}/> Downloaded!</>
+                : totalLocked > 0 ? <><Download size={14}/> Download ({totalLocked} sig{totalLocked!==1?'s':''})</>
+                : <><Download size={14}/> Lock a signature first</>}
+            </button>
           </div>
 
-          {/* ━━ Panel 2: Thumbnail strip (110px) — scrolls independently ━━ */}
-          <div style={{ width:'110px', flexShrink:0, borderRight:'1px solid var(--border)', background:'var(--bg2)', overflowY:'auto', display:'flex', flexDirection:'column' }}>
-            <div style={{ padding:'6px 8px', borderBottom:'1px solid var(--border)', fontSize:'9px', fontWeight:700, color:'var(--text3)', textTransform:'uppercase', letterSpacing:'.06em', position:'sticky', top:0, background:'var(--bg2)', zIndex:1, display:'flex', alignItems:'center', gap:'4px' }}>
-              Pages {loading && <Loader2 size={9} className="spin"/>}
+          {/* ━━ Panel 2: Thumbnail strip (168px) — scrolls independently ━━ */}
+          <div style={{ width:'168px', flexShrink:0, borderRight:'1px solid var(--border)', background:'var(--bg2)', overflowY:'auto', display:'flex', flexDirection:'column', gap:'8px', padding:'8px' }}>
+            <div style={{ padding:'6px 4px', borderBottom:'1px solid var(--border)', fontSize:'11px', fontWeight:700, color:ink, textTransform:'uppercase', letterSpacing:'.06em', position:'sticky', top:0, background:'var(--bg2)', zIndex:1, display:'flex', alignItems:'center', justifyContent:'center', gap:'6px' }}>
+              Pages {loading && <Loader2 size={11} className="spin"/>}
             </div>
             {pages.map(p => {
               const sigCount = (sigsByPage[p.page]||[]).filter(s=>s.locked).length
+              const active = activePage===p.page
               return (
                 <div key={p.page} onClick={()=>setActivePage(p.page)}
-                  style={{ padding:'6px', cursor:'pointer', background:activePage===p.page?'rgba(234,88,12,0.12)':'transparent', borderBottom:'1px solid var(--border)', position:'relative', transition:'background 0.1s' }}>
-                  <div style={{ border:`2px solid ${activePage===p.page?'var(--accent)':'var(--border)'}`, borderRadius:'4px', overflow:'hidden' }}>
+                  style={{ padding:'4px', borderRadius:'6px', cursor:'pointer', background:active?'rgba(249,115,22,0.12)':'transparent', position:'relative', transition:'background 0.1s' }}>
+                  <div style={{ border:`2px solid ${active?'var(--brand)':'var(--border)'}`, borderRadius:'6px', overflow:'hidden' }}>
                     <img src={p.img} alt={`p${p.page}`} style={{ width:'100%', display:'block' }}/>
                   </div>
-                  <span style={{ fontSize:'9px', color:activePage===p.page?'var(--accent2)':'var(--text3)', display:'block', textAlign:'center', marginTop:'2px' }}>p.{p.page}</span>
+                  <span style={{ fontSize:'11px', fontWeight:active?700:500, color:active?'var(--brand)':ink, display:'block', textAlign:'center', marginTop:'6px' }}>p.{p.page}</span>
                   {/* Green badge showing how many sigs locked on this page */}
                   {sigCount > 0 && (
-                    <div style={{ position:'absolute', top:'8px', right:'8px', background:'var(--green)', borderRadius:'50%', width:'15px', height:'15px', display:'flex', alignItems:'center', justifyContent:'center', fontSize:'9px', color:'#fff', fontWeight:700 }}>
+                    <div style={{ position:'absolute', top:'10px', right:'10px', background:'var(--green)', borderRadius:'50%', width:'18px', height:'18px', display:'flex', alignItems:'center', justifyContent:'center', fontSize:'10px', color:'#fff', fontWeight:700 }}>
                       {sigCount}
                     </div>
                   )}
@@ -384,41 +400,41 @@ export default function SignPDFPage({ onBack, dark, onToggleTheme, onGoHome, sho
           {/* ━━ Panel 3: Interactive preview — scrolls independently ━━ */}
           <div style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden', background:'var(--bg3)' }}>
             {/* Workspace header */}
-            <div style={{ padding:'8px 16px', borderBottom:'1px solid var(--border)', background:'var(--bg2)', display:'flex', alignItems:'center', gap:'10px', flexShrink:0 }}>
-              <span style={{ fontSize:'12px', color:'var(--text)', fontWeight:600 }}>Page {activePage} of {pages.length}</span>
+            <div style={{ padding:'8px 16px', borderBottom:'1px solid var(--border)', background:'var(--bg2)', display:'flex', alignItems:'center', gap:'12px', flexShrink:0 }}>
+              <span style={{ fontSize:'13px', color:ink, fontWeight:600 }}>Page {activePage} of {pages.length}</span>
               {(sigsByPage[activePage]||[]).length > 0 && (
-                <span style={{ fontSize:'11px', color:'var(--accent2)' }}>
+                <span style={{ fontSize:'12px', color:'var(--brand)', fontWeight:600 }}>
                   {(sigsByPage[activePage]||[]).length} sig{(sigsByPage[activePage]||[]).length!==1?'s':''} on this page
                 </span>
               )}
               {sigData && (sigsByPage[activePage]||[]).length===0 && (
-                <span style={{ fontSize:'11px', color:'var(--text3)' }}>Click "Place on Page" to add a signature</span>
+                <span style={{ fontSize:'12px', color:ink }}>Click "Place on Page" to add a signature</span>
               )}
-              <div style={{ display:'flex', gap:'5px', marginLeft:'auto' }}>
+              <div style={{ display:'flex', gap:'8px', marginLeft:'auto' }}>
                 <button onClick={()=>setActivePage(p=>Math.max(1,p-1))} disabled={activePage<=1}
-                  style={{ width:'26px', height:'26px', borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg3)', color:'var(--text2)', cursor:activePage<=1?'not-allowed':'pointer', display:'flex', alignItems:'center', justifyContent:'center', opacity:activePage<=1?0.4:1 }}>
-                  <ChevronLeft size={12}/>
+                  style={{ width:'32px', height:'32px', borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg3)', color:ink, cursor:activePage<=1?'not-allowed':'pointer', display:'flex', alignItems:'center', justifyContent:'center', opacity:activePage<=1?0.4:1 }}>
+                  <ChevronLeft size={14}/>
                 </button>
                 <button onClick={()=>setActivePage(p=>Math.min(pages.length,p+1))} disabled={activePage>=pages.length}
-                  style={{ width:'26px', height:'26px', borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg3)', color:'var(--text2)', cursor:activePage>=pages.length?'not-allowed':'pointer', display:'flex', alignItems:'center', justifyContent:'center', opacity:activePage>=pages.length?0.4:1 }}>
-                  <ChevronRight size={12}/>
+                  style={{ width:'32px', height:'32px', borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg3)', color:ink, cursor:activePage>=pages.length?'not-allowed':'pointer', display:'flex', alignItems:'center', justifyContent:'center', opacity:activePage>=pages.length?0.4:1 }}>
+                  <ChevronRight size={14}/>
                 </button>
               </div>
             </div>
 
             {/* Preview area — only this scrolls */}
             <div
-              style={{ flex:1, overflowY:'auto', padding:'16px', display:'flex', alignItems:'flex-start', justifyContent:'center', minHeight:0, position:'relative', userSelect:'none' }}
+              style={{ flex:1, overflowY:'auto', padding:'16px 24px', display:'flex', alignItems:'flex-start', justifyContent:'center', minHeight:0, position:'relative', userSelect:'none' }}
               onMouseMove={onMouseMove} onMouseUp={onMouseUp} onMouseLeave={onMouseUp}
             >
               {!activeThumb ? (
-                <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', width:'100%', height:'100%', color:'var(--text3)' }}>
-                  <Loader2 size={26} color="var(--accent)" className="spin" style={{ marginBottom:'10px' }}/>
-                  <p style={{ fontSize:'12px' }}>Loading pages…</p>
+                <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', width:'100%', height:'100%', color:ink }}>
+                  <Loader2 size={26} color="var(--brand)" className="spin" style={{ marginBottom:'10px' }}/>
+                  <p style={{ fontSize:'13px', color:ink }}>Loading pages…</p>
                 </div>
               ) : (
                 <div style={{ position:'relative', display:'inline-block', maxWidth:'560px', width:'100%' }}>
-                  <p style={{ fontSize:'10px', color:'var(--text3)', marginBottom:'8px', textAlign:'center' }}>
+                  <p style={{ fontSize:'12px', color:ink, marginBottom:'12px', textAlign:'center', fontWeight:500 }}>
                     {(sigsByPage[activePage]||[]).filter(s=>!s.locked).length > 0
                       ? 'Drag sigs to position · corner to resize · ✓ Done to lock'
                       : '← Use the left panel to create and place a signature'}
@@ -429,7 +445,7 @@ export default function SignPDFPage({ onBack, dark, onToggleTheme, onGoHome, sho
                       ref={imgRef}
                       src={activeThumb.img}
                       alt={`Page ${activePage}`}
-                      style={{ width:'100%', maxHeight:'calc(100vh - 175px)', objectFit:'contain', display:'block', boxShadow:'0 6px 40px rgba(0,0,0,0.7)', borderRadius:'3px', background:'#fff' }}
+                      style={{ width:'100%', maxHeight:'calc(100vh - 175px)', objectFit:'contain', display:'block', boxShadow:'0 6px 40px rgba(0,0,0,0.7)', borderRadius:'6px', background:'#fff' }}
                     />
 
                     {/* Render all sigs on this page */}
@@ -438,8 +454,8 @@ export default function SignPDFPage({ onBack, dark, onToggleTheme, onGoHome, sho
                         onMouseDown={sig.locked ? undefined : e=>startMove(e,activePage,sig.id,sig.x,sig.y)}
                         style={{ position:'absolute', left:sig.x, top:sig.y, width:sig.w, height:sig.h,
                           cursor:sig.locked?'default':'move',
-                          border:`2px dashed ${sig.locked?'var(--green)':'var(--accent)'}`,
-                          borderRadius:'3px', overflow:'visible' }}>
+                          border:`2px dashed ${sig.locked?'var(--green)':'var(--brand)'}`,
+                          borderRadius:'4px', overflow:'visible' }}>
 
                         <img src={sig.sigData} alt="sig"
                           style={{ width:'100%', height:'100%', objectFit:'contain', background:'rgba(255,255,255,0.9)', borderRadius:'2px', display:'block' }}/>
@@ -447,13 +463,13 @@ export default function SignPDFPage({ onBack, dark, onToggleTheme, onGoHome, sho
                         {/* Resize handle */}
                         {!sig.locked && (
                           <div onMouseDown={e=>startResize(e,activePage,sig.id,sig.w,sig.h)}
-                            style={{ position:'absolute', bottom:-6, right:-6, width:13, height:13, background:'var(--accent)', borderRadius:'3px', cursor:'se-resize', border:'2px solid #fff', zIndex:2 }}/>
+                            style={{ position:'absolute', bottom:-6, right:-6, width:13, height:13, background:'var(--brand)', borderRadius:'3px', cursor:'se-resize', border:'2px solid #fff', zIndex:2 }}/>
                         )}
 
                         {/* ✓ Done button floats above sig box */}
                         {!sig.locked && (
                           <button onClick={()=>lockSig(activePage,sig.id)}
-                            style={{ position:'absolute', top:-30, left:'50%', transform:'translateX(-50%)', display:'flex', alignItems:'center', gap:'4px', padding:'3px 10px', borderRadius:'20px', border:'none', background:'var(--green)', color:'#fff', fontSize:'10px', fontWeight:700, cursor:'pointer', whiteSpace:'nowrap', boxShadow:'0 2px 8px rgba(21,128,61,0.5)', zIndex:10 }}>
+                            style={{ position:'absolute', top:-30, left:'50%', transform:'translateX(-50%)', display:'flex', alignItems:'center', gap:'4px', padding:'4px 10px', borderRadius:'6px', border:'none', background:'var(--green)', color:'#fff', fontSize:'11px', fontWeight:700, cursor:'pointer', whiteSpace:'nowrap', boxShadow:'0 2px 8px rgba(21,128,61,0.5)', zIndex:10 }}>
                             <Check size={10}/> Done
                           </button>
                         )}
@@ -473,31 +489,11 @@ export default function SignPDFPage({ onBack, dark, onToggleTheme, onGoHome, sho
                       </div>
                     ))}
                   </div>
-                  <div style={{ height:'65px' }}/>
                 </div>
               )}
             </div>
           </div>
         </div>
-      )}
-
-      {/* Floating download button */}
-      {file && (
-        <button onClick={apply} disabled={status==='loading'}
-          style={{ position:'fixed', bottom:'20px', right:'20px', zIndex:9000,
-            display:'flex', alignItems:'center', gap:'8px', padding:'11px 20px',
-            borderRadius:'50px', border:'none',
-            background: status==='done'?'var(--green)':status==='loading'?'var(--bg3)':totalLocked>0?'var(--accent)':'var(--bg3)',
-            color: (status==='loading'||totalLocked===0)?'var(--text2)':'#fff',
-            fontWeight:700, fontSize:'13px',
-            cursor: totalLocked===0?'not-allowed':'pointer',
-            boxShadow:'0 4px 18px rgba(234,88,12,0.4),0 2px 6px rgba(0,0,0,0.4)',
-            transition:'all 0.2s', opacity:totalLocked===0?0.5:1 }}>
-          {status==='loading' ? <><Loader2 size={13} className="spin"/> Signing {pct}%</>
-            : status==='done' ? <><CheckCircle size={13}/> Downloaded!</>
-            : totalLocked > 0 ? <><Download size={13}/> Download ({totalLocked} sig{totalLocked!==1?'s':''})</>
-            : <><Download size={13}/> Lock a signature first</>}
-        </button>
       )}
     </div>
   )
