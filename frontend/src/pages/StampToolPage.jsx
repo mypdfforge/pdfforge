@@ -7,7 +7,7 @@ import { downloadBlob } from '../utils/api'
 import { getThumbnailsProgressive } from '../utils/thumbCache'
 
 const STAMP_LABELS = ['APPROVED','DRAFT','CONFIDENTIAL','REJECTED','FINAL','COPY','VOID','REVIEWED']
-const STAMP_COLORS = { APPROVED:'#1a8a3a', DRAFT:'#cc7700', CONFIDENTIAL:'#cc0000', REJECTED:'#dd0000', FINAL:'#0033cc', COPY:'#3333bb', VOID:'#555', REVIEWED:'#0077aa' }
+const STAMP_COLORS = { APPROVED:'#1a8a3a', DRAFT:'#cc7700', CONFIDENTIAL:'#cc0000', REJECTED:'#dd0000', FINAL:'#0033cc', COPY:'#3333bb', VOID:'#555555', REVIEWED:'#0077aa' }
 const POS_ROWS = [['top-left','top-center','top-right'],['middle-left','middle-center','middle-right'],['bottom-left','bottom-center','bottom-right']]
 
 function isPageSelected(n, total, range) {
@@ -51,6 +51,7 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
   const [activePage,  setActivePage]   = useState(1)
   const [loading,     setLoading]      = useState(false)
   const [label,       setLabel]        = useState('APPROVED')
+  const [color,       setColor]        = useState(STAMP_COLORS.APPROVED)
   const [customText,  setCustomText]   = useState('')
   const [customImage, setCustomImage]  = useState(null)
   const [pagesRange,  setPagesRange]   = useState('1')
@@ -64,7 +65,7 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
   const cvRef  = useRef(null)
   const debRef = useRef(null)
 
-  const stampColor = STAMP_COLORS[label]||'#555'
+  const stampColor = color || STAMP_COLORS[label] || '#555555'
   const stampText  = customText.trim()||label
 
   const onDrop=useCallback(accepted=>{
@@ -89,7 +90,7 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
       setPreviewCache(p=>({...p,[activePage]:url})); setPreviewing(false)
     },150)
     return()=>clearTimeout(debRef.current)
-  },[activeThumb,label,customText,customImage,position,fontSize,pagesRange])
+  },[activeThumb,label,color,customText,customImage,position,fontSize,pagesRange])
 
   const apply=async()=>{
     if (!file) return; setStatus('loading'); setErrMsg(''); setPct(0)
@@ -138,8 +139,8 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
               <p style={{ fontSize:'12px', fontWeight:700, letterSpacing:'.04em', color:ink, margin:0 }}>Stamp Gallery</p>
               <div style={{ display:'grid', gridTemplateColumns:'repeat(2,1fr)', gap:'8px' }}>
                 {STAMP_LABELS.map(s=>(
-                  <button key={s} onClick={()=>{setLabel(s);setCustomImage(null)}}
-                    style={{ height:'32px', padding:'0 8px', borderRadius:'6px', fontSize:'10px', fontWeight:700, background:label===s?STAMP_COLORS[s]+'28':'var(--bg4)', border:`1.5px solid ${label===s?STAMP_COLORS[s]:'var(--border)'}`, color:ink, cursor:'pointer', transition:'all 0.12s', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
+                  <button key={s} onClick={()=>{setLabel(s);setColor(STAMP_COLORS[s]);setCustomImage(null)}}
+                    style={{ height:'32px', padding:'0 8px', borderRadius:'6px', fontSize:'10px', fontWeight:700, background:label===s?stampColor+'28':'var(--bg4)', border:`1.5px solid ${label===s?stampColor:'var(--border)'}`, color:ink, cursor:'pointer', transition:'all 0.12s', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
                     {s}
                   </button>
                 ))}
@@ -158,6 +159,15 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
               <p style={{ fontSize:'12px', fontWeight:700, letterSpacing:'.04em', color:ink, margin:0 }}>Custom Text</p>
               <input value={customText} onChange={e=>setCustomText(e.target.value)} placeholder="Override text…"
                 style={{ background:'var(--bg4)', color:ink, border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', fontSize:'12px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
+              {!customImage && (
+                <label style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:'8px', background:'var(--bg4)', border:'1px solid var(--border)', borderRadius:'6px', padding:'0 10px', height:'36px', cursor:'pointer' }}>
+                  <span style={{ fontSize:'12px', fontWeight:600, color:ink }}>Choose or Change Color</span>
+                  <span style={{ display:'flex', alignItems:'center', gap:'8px' }}>
+                    <span style={{ fontSize:'11px', color:ink, opacity:0.8, fontFamily:'monospace' }}>{stampColor}</span>
+                    <input type="color" value={stampColor} onChange={e=>setColor(e.target.value)} style={{ width:'28px', height:'20px', padding:0, border:'none', borderRadius:'4px', cursor:'pointer', background:'none' }}/>
+                  </span>
+                </label>
+              )}
             </div>
 
             {/* Custom image */}

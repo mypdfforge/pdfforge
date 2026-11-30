@@ -64,10 +64,22 @@ function renderWatermark(imgSrc, s, canvasRef) {
       if (s.mode==='image'&&s.imageDataUrl) {
         const stamp=new Image()
         stamp.onload=()=>{
-          const k=W/595,sw=200*k,sh=100*k,mg=40*k,pm={'top-left':[mg,mg],'top-center':[(W-sw)/2,mg],'top-right':[W-sw-mg,mg],'middle-left':[mg,(H-sh)/2],'middle-center':[(W-sw)/2,(H-sh)/2],'middle-right':[W-sw-mg,(H-sh)/2],'bottom-left':[mg,H-sh-mg],'bottom-center':[(W-sw)/2,H-sh-mg],'bottom-right':[W-sw-mg,H-sh-mg]}
-          const[sx,sy]=s.tiled?[(W-sw)/2,(H-sh)/2]:(pm[s.position]||pm['middle-center'])
-          ctx.globalAlpha=s.opacity; {const q=Math.min(sw/stamp.width,sh/stamp.height),dw=stamp.width*q,dh=stamp.height*q;ctx.drawImage(stamp,sx+(sw-dw)/2,sy+(sh-dh)/2,dw,dh)}; ctx.globalAlpha=1
-          resolve(cv.toDataURL('image/jpeg',0.85))
+          ctx.globalAlpha=s.opacity
+          // scale: fontSize treated as % of page width (32 default → stamp ~30% wide)
+          const sw=W*(s.fontSize/100), sh=sw*(stamp.height/stamp.width)
+          if (s.tiled) {
+            const spX=W/3, spY=H/4
+            for(let r=-1;r<5;r++) for(let c=-1;c<4;c++){
+              ctx.save();ctx.translate(c*spX+spX/2,r*spY+spY/2);ctx.rotate(s.rotation*Math.PI/180)
+              ctx.drawImage(stamp,-sw/2,-sh/2,sw,sh);ctx.restore()
+            }
+          } else {
+            const mg=40*(W/595)
+            const pm={'top-left':[mg,mg],'top-center':[(W-sw)/2,mg],'top-right':[W-sw-mg,mg],'middle-left':[mg,(H-sh)/2],'middle-center':[(W-sw)/2,(H-sh)/2],'middle-right':[W-sw-mg,(H-sh)/2],'bottom-left':[mg,H-sh-mg],'bottom-center':[(W-sw)/2,H-sh-mg],'bottom-right':[W-sw-mg,H-sh-mg]}
+            const[sx,sy]=pm[s.position]||pm['middle-center']
+            ctx.save();ctx.translate(sx+sw/2,sy+sh/2);ctx.rotate(s.rotation*Math.PI/180);ctx.drawImage(stamp,-sw/2,-sh/2,sw,sh);ctx.restore()
+          }
+          ctx.globalAlpha=1; resolve(cv.toDataURL('image/jpeg',0.85))
         }; stamp.src=s.imageDataUrl
       } else if (s.text.trim()) {
         const fs=Math.round(s.fontSize*(W/595))
@@ -92,16 +104,16 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
   const [imageFile,   setImageFile]    = useState(null)
   const [imageDataUrl,setImageDataUrl] = useState(null)
   const [mode,        setMode]         = useState('text')
-  const [text,        setText]         = useState('CONFIDENTIAL')
+  const [text,        setText]         = useState('SAMPLE')
   const [font,        setFont]         = useState('Helvetica')
-  const [bold,        setBold]         = useState(false)
+  const [bold,        setBold]         = useState(true)
   const [italic,      setItalic]       = useState(false)
   const [underline,   setUnderline]    = useState(false)
-  const [color,       setColor]        = useState('#a0a0a0')
-  const [fontSize,    setFontSize]     = useState(52)
+  const [color,       setColor]        = useState('#000000')
+  const [fontSize,    setFontSize]     = useState(32)
   const [position,    setPosition]     = useState('middle-center')
-  const [tiled,       setTiled]        = useState(false)
-  const [opacity,     setOpacity]      = useState(0.25)
+  const [tiled,       setTiled]        = useState(true)
+  const [opacity,     setOpacity]      = useState(0.5)
   const [rotation,    setRotation]     = useState(45)
   const [layer,       setLayer]        = useState('over')
   const [pageRange,   setPageRange]    = useState('all')
@@ -196,7 +208,7 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
                     <button key={t} onClick={()=>setText(t)} style={{ height:'32px', fontSize:'10px', fontWeight:600, padding:'0 4px', borderRadius:'6px', border:`1px solid ${text===t?'var(--brand)':'var(--border)'}`, background:text===t?'rgba(249,115,22,0.18)':'var(--bg4)', color:ink, cursor:'pointer', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{t}</button>
                   ))}
                 </div>
-                <input value={text} onChange={e=>setText(e.target.value)} placeholder="Custom text…"
+                <input value={text} onChange={e=>setText(e.target.value)} placeholder="(Enter custom text)"
                   style={{ background:'var(--bg4)', color:ink, border:`1px solid ${text.trim()?'var(--brand)':'var(--border)'}`, borderRadius:'6px', padding:'8px 12px', fontSize:'13px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
               </Sec>
               <Sec title="Font & Style" ink={ink}>
@@ -221,6 +233,8 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
                   ? <div {...getImgProps()} style={{ background:'var(--bg4)', border:'1px dashed var(--border)', borderRadius:'6px', padding:'16px', textAlign:'center', cursor:'pointer' }}><input {...getImgInput()}/><ImageIcon size={16} color={ink} style={{ margin:'0 auto 8px', display:'block' }}/><p style={{ fontSize:'12px', color:ink, margin:0 }}>PNG / JPG / SVG</p></div>
                   : <div style={{ display:'flex', alignItems:'center', gap:'8px', background:'var(--bg4)', border:'1px solid var(--brand)', borderRadius:'6px', padding:'8px' }}><img src={imageDataUrl} alt="wm" style={{ height:'24px', objectFit:'contain', background:'#fff', borderRadius:'4px', padding:'2px' }}/><span style={{ fontSize:'12px', color:ink, flex:1, overflow:'hidden', textOverflow:'ellipsis' }}>{imageFile.name}</span><button onClick={()=>{setImageFile(null);setImageDataUrl(null)}} style={{ background:'none', border:'none', color:ink, cursor:'pointer', borderRadius:'6px', padding:'4px' }}>×</button></div>
                 }
+                <Slider label="Size" value={fontSize} min={5} max={100} step={1} onChange={setFontSize} fmt={v=>`${v}%`} ink={ink}/>
+                <Slider label="Rotation" value={rotation} min={-90} max={90} step={5} onChange={setRotation} fmt={v=>`${v}°`} ink={ink}/>
               </Sec>
             )}
             <Sec title="Position" ink={ink}>
@@ -240,7 +254,7 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
             </Sec>
             <Sec title="Appearance" ink={ink}>
               <Slider label="Opacity" value={opacity} min={0.03} max={0.7} step={0.01} onChange={setOpacity} fmt={v=>`${Math.round(v*100)}%`} ink={ink}/>
-              {!tiled && <Slider label="Rotation" value={rotation} min={-90} max={90} step={5} onChange={setRotation} fmt={v=>`${v}°`} ink={ink}/>}
+              {!tiled && mode==='text' && <Slider label="Rotation" value={rotation} min={-90} max={90} step={5} onChange={setRotation} fmt={v=>`${v}°`} ink={ink}/>}
             </Sec>
             <Sec title="Apply to Pages" ink={ink}>
               <div style={{ display:'flex', gap:'8px', flexWrap:'wrap' }}>
