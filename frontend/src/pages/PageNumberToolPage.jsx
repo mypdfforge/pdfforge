@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import { clientPageNumbers } from '../utils/editClient'
 import { downloadBlob } from '../utils/api'
-import { getThumbnailsProgressive } from '../utils/thumbCache'
+import { getThumbnailsProgressive, getFullResPage } from '../utils/thumbCache'
 
 const FONTS = ['Helvetica', 'Times New Roman', 'Courier', 'Arial', 'Georgia']
 
@@ -194,6 +194,15 @@ export default function PageNumberToolPage({
   })
 
   const activeThumb = pages.find(p => p.page === activePage)
+  const [hiResImg, setHiResImg] = useState(null)
+
+  useEffect(() => {
+    setHiResImg(null)
+    if (!file || !activePage) return
+    let off = false
+    getFullResPage(file, activePage, 1.6).then(t => { if (!off && t?.img) setHiResImg(t.img) }).catch(() => {})
+    return () => { off = true }
+  }, [file, activePage])
 
   // page number text for the HTML overlay (re-computed on every render, no async needed)
   const pageNumText = template
@@ -220,7 +229,7 @@ export default function PageNumberToolPage({
   }
 
   const ink = dark ? '#FFFFFF' : 'var(--text)'
-  const thumbSrc = activeThumb?.img
+  const thumbSrc = hiResImg || activeThumb?.img
 
   return (
     <div style={{ height: '100vh', background: 'var(--bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>

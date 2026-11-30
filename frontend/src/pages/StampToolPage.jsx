@@ -4,7 +4,7 @@ import { Loader2, CheckCircle, AlertCircle, ImageIcon, ChevronLeft, ChevronRight
 import TopBar from '../components/TopBar'
 import { clientStamp } from '../utils/editClient'
 import { downloadBlob } from '../utils/api'
-import { getThumbnailsProgressive } from '../utils/thumbCache'
+import { getThumbnailsProgressive, getFullResPage } from '../utils/thumbCache'
 
 const STAMP_LABELS = ['APPROVED','DRAFT','CONFIDENTIAL','REJECTED','FINAL','COPY','VOID','REVIEWED']
 const STAMP_COLORS = { APPROVED:'#1a8a3a', DRAFT:'#cc7700', CONFIDENTIAL:'#cc0000', REJECTED:'#dd0000', FINAL:'#0033cc', COPY:'#3333bb', VOID:'#555555', REVIEWED:'#0077aa' }
@@ -26,14 +26,14 @@ function drawStamp(imgSrc, stampText, stampColor, position, fontSize, customImag
     const ctx=cv.getContext('2d'); const img=new Image()
     img.onload=()=>{
       cv.width=img.width; cv.height=img.height; ctx.drawImage(img,0,0)
-      const W=img.width,H=img.height
+      const W=img.width,H=img.height,k=W/595
       if (customImageSrc) {
         const s=new Image()
-        s.onload=()=>{const sw=200,sh=100,mg=20,pm={'top-left':[mg,mg],'top-center':[(W-sw)/2,mg],'top-right':[W-sw-mg,mg],'middle-left':[mg,(H-sh)/2],'middle-center':[(W-sw)/2,(H-sh)/2],'middle-right':[W-sw-mg,(H-sh)/2],'bottom-left':[mg,H-sh-mg],'bottom-center':[(W-sw)/2,H-sh-mg],'bottom-right':[W-sw-mg,H-sh-mg]};const[sx,sy]=pm[position]||pm['top-right'];ctx.globalAlpha=0.8;ctx.drawImage(s,sx,sy,sw,sh);ctx.globalAlpha=1;resolve(cv.toDataURL('image/jpeg',0.85))}
+        s.onload=()=>{const sw=200*k,sh=100*k,mg=20*k,pm={'top-left':[mg,mg],'top-center':[(W-sw)/2,mg],'top-right':[W-sw-mg,mg],'middle-left':[mg,(H-sh)/2],'middle-center':[(W-sw)/2,(H-sh)/2],'middle-right':[W-sw-mg,(H-sh)/2],'bottom-left':[mg,H-sh-mg],'bottom-center':[(W-sw)/2,H-sh-mg],'bottom-right':[W-sw-mg,H-sh-mg]};const[sx,sy]=pm[position]||pm['top-right'];ctx.globalAlpha=0.8;ctx.drawImage(s,sx,sy,sw,sh);ctx.globalAlpha=1;resolve(cv.toDataURL('image/jpeg',0.85))}
         s.src=customImageSrc
       } else {
-        const fs=Math.round(fontSize*(W/595)),pd={x:14,y:10};ctx.font=`bold ${fs}px Arial`
-        const tW=ctx.measureText(stampText).width,sW=tW+pd.x*2,sH=fs+pd.y*2,mg=Math.round(20*(W/595))
+        const fs=Math.round(fontSize*k),pd={x:Math.round(14*k),y:Math.round(10*k)};ctx.font=`bold ${fs}px Arial`
+        const tW=ctx.measureText(stampText).width,sW=tW+pd.x*2,sH=fs+pd.y*2,mg=Math.round(20*k)
         const pm={'top-left':[mg,mg],'top-center':[(W-sW)/2,mg],'top-right':[W-sW-mg,mg],'middle-left':[mg,(H-sH)/2],'middle-center':[(W-sW)/2,(H-sH)/2],'middle-right':[W-sW-mg,(H-sH)/2],'bottom-left':[mg,H-sH-mg],'bottom-center':[(W-sW)/2,H-sH-mg],'bottom-right':[W-sW-mg,H-sH-mg]}
         const[sx,sy]=pm[position]||pm['top-right']
         ctx.fillStyle=stampColor+'22';ctx.strokeStyle=stampColor;ctx.lineWidth=Math.max(2,Math.round(2.5*(W/595)))
@@ -59,6 +59,7 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
   const [fontSize,    setFontSize]     = useState(18)
   const [previewCache,setPreviewCache] = useState({})
   const [previewing,  setPreviewing]   = useState(false)
+  const [hiResImg,    setHiResImg]     = useState(null)
   const [status,      setStatus]       = useState('idle')
   const [errMsg,      setErrMsg]       = useState('')
   const [pct, setPct] = useState(0)
@@ -81,16 +82,25 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
   const activeThumb=pages.find(p=>p.page===activePage)
 
   useEffect(()=>{
-    if (!activeThumb?.img) return
+    setHiResImg(null)
+    if (!file || !activePage) return
+    let off = false
+    getFullResPage(file, activePage, 1.6).then(t=>{ if(!off && t?.img) setHiResImg(t.img) }).catch(()=>{})
+    return ()=>{ off = true }
+  },[file,activePage])
+
+  useEffect(()=>{
+    const baseImg = hiResImg || activeThumb?.img
+    if (!baseImg) return
     if (debRef.current) clearTimeout(debRef.current)
     debRef.current=setTimeout(async()=>{
       setPreviewing(true)
       const apply=isPageSelected(activePage,pages.length,pagesRange)
-      const url=apply?await drawStamp(activeThumb.img,stampText,stampColor,position,fontSize,customImage,cvRef):activeThumb.img
+      const url=apply?await drawStamp(baseImg,stampText,stampColor,position,fontSize,customImage,cvRef):baseImg
       setPreviewCache(p=>({...p,[activePage]:url})); setPreviewing(false)
     },150)
     return()=>clearTimeout(debRef.current)
-  },[activeThumb,label,color,customText,customImage,position,fontSize,pagesRange])
+  },[activeThumb,hiResImg,label,color,customText,customImage,position,fontSize,pagesRange])
 
   const apply=async()=>{
     if (!file) return; setStatus('loading'); setErrMsg(''); setPct(0)

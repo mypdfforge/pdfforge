@@ -5,11 +5,11 @@ import {
   Loader2, CheckCircle, AlertCircle,
   Trash2, PenTool, Type, Image as ImageIcon,
   ChevronLeft, ChevronRight, Download, Check, Lock, Plus,
-  FileText, X,
+  FileText, X, Maximize2,
 } from 'lucide-react'
 import { clientSign } from '../utils/editClient'
 import { downloadBlob } from '../utils/api'
-import { getThumbnailsProgressive } from '../utils/thumbCache'
+import { getThumbnailsProgressive, getFullResPage } from '../utils/thumbCache'
 
 // Must match scale used in thumbCache.js renderPage()
 const THUMB_SCALE = 0.3
@@ -18,6 +18,11 @@ const HANDWRITING_FONTS = [
   { name:'Dancing Script', css:"'Dancing Script', cursive",  url:'https://fonts.googleapis.com/css2?family=Dancing+Script:wght@700&display=swap' },
   { name:'Pacifico',       css:"'Pacifico', cursive",        url:'https://fonts.googleapis.com/css2?family=Pacifico&display=swap' },
   { name:'Caveat',         css:"'Caveat', sans-serif",        url:'https://fonts.googleapis.com/css2?family=Caveat:wght@700&display=swap' },
+  { name:'Great Vibes',    css:"'Great Vibes', cursive",     url:'https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap' },
+  { name:'Sacramento',     css:"'Sacramento', cursive",      url:'https://fonts.googleapis.com/css2?family=Sacramento&display=swap' },
+  { name:'Alex Brush',     css:"'Alex Brush', cursive",      url:'https://fonts.googleapis.com/css2?family=Alex+Brush&display=swap' },
+  { name:'Allura',         css:"'Allura', cursive",          url:'https://fonts.googleapis.com/css2?family=Allura&display=swap' },
+  { name:'Satisfy',        css:"'Satisfy', cursive",         url:'https://fonts.googleapis.com/css2?family=Satisfy&display=swap' },
 ]
 
 function useGoogleFonts() {
@@ -34,29 +39,63 @@ function useGoogleFonts() {
 
 // ── Draw tab ──────────────────────────────────────────────────────────────────
 function DrawTab({ onSig, ink }) {
-  const cvRef   = useRef(null)
-  const drawing = useRef(false)
+  const cvRef      = useRef(null)
+  const modalCvRef = useRef(null)
+  const drawing    = useRef(false)
   const [hasStrokes, setHasStrokes] = useState(false)
+  const [expanded,   setExpanded]   = useState(false)
 
-  const pos = (e, c) => { const r=c.getBoundingClientRect(),s=e.touches?e.touches[0]:e; return [s.clientX-r.left,s.clientY-r.top] }
-  const start = e => { drawing.current=true; const c=cvRef.current,ctx=c.getContext('2d'),[x,y]=pos(e,c); ctx.beginPath(); ctx.moveTo(x,y); e.preventDefault() }
-  const move  = e => {
-    if (!drawing.current) return
-    const c=cvRef.current,ctx=c.getContext('2d'),[x,y]=pos(e,c)
-    ctx.lineWidth=2.5; ctx.lineCap='round'; ctx.strokeStyle='#111'
-    ctx.lineTo(x,y); ctx.stroke(); setHasStrokes(true); e.preventDefault()
+  const pos = (e, c) => {
+    const r = c.getBoundingClientRect(), s = e.touches ? e.touches[0] : e
+    return [(s.clientX - r.left) * (c.width / r.width), (s.clientY - r.top) * (c.height / r.height)]
   }
-  const stop  = () => { drawing.current=false }
-  const clear = () => { cvRef.current.getContext('2d').clearRect(0,0,cvRef.current.width,cvRef.current.height); setHasStrokes(false) }
+  const start = (e, ref) => {
+    drawing.current = true
+    const c = ref.current, ctx = c.getContext('2d'), [x, y] = pos(e, c)
+    ctx.beginPath(); ctx.moveTo(x, y); e.preventDefault()
+  }
+  const move = (e, ref, lineW) => {
+    if (!drawing.current) return
+    const c = ref.current, ctx = c.getContext('2d'), [x, y] = pos(e, c)
+    ctx.lineWidth = lineW; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111'
+    ctx.lineTo(x, y); ctx.stroke(); setHasStrokes(true); e.preventDefault()
+  }
+  const stop = () => { drawing.current = false }
+
+  const clear = () => {
+    cvRef.current?.getContext('2d').clearRect(0, 0, cvRef.current.width, cvRef.current.height)
+    modalCvRef.current?.getContext('2d').clearRect(0, 0, modalCvRef.current.width, modalCvRef.current.height)
+    setHasStrokes(false)
+  }
+
+  useEffect(() => {
+    if (!expanded || !modalCvRef.current || !cvRef.current || !hasStrokes) return
+    const m = modalCvRef.current
+    m.getContext('2d').drawImage(cvRef.current, 0, 0, m.width, m.height)
+  }, [expanded])
+
+  const finishModal = () => {
+    if (modalCvRef.current && cvRef.current) {
+      const c = cvRef.current, ctx = c.getContext('2d')
+      ctx.clearRect(0, 0, c.width, c.height)
+      if (hasStrokes) {
+        ctx.drawImage(modalCvRef.current, 0, 0, c.width, c.height)
+        onSig(modalCvRef.current.toDataURL('image/png'))
+      }
+    }
+    setExpanded(false)
+  }
 
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:'8px' }}>
-      <div style={{ position:'relative', borderRadius:'6px', overflow:'hidden', border:'1.5px solid var(--border)' }}>
-        <canvas ref={cvRef} width={280} height={96}
-          style={{ display:'block', background:'#fff', cursor:'crosshair', touchAction:'none', width:'100%' }}
-          onMouseDown={start} onMouseMove={move} onMouseUp={stop} onMouseLeave={stop}
-          onTouchStart={start} onTouchMove={move} onTouchEnd={stop}/>
-        {!hasStrokes && <p style={{ position:'absolute', top:'50%', left:'50%', transform:'translate(-50%,-50%)', fontSize:'11px', color:'#888', pointerEvents:'none', textAlign:'center', width:'100%' }}>Draw here</p>}
+      <div onClick={() => setExpanded(true)} title="Click to open large signing pad"
+        style={{ position:'relative', borderRadius:'6px', overflow:'hidden', border:'1.5px solid var(--border)', cursor:'pointer' }}>
+        <canvas ref={cvRef} width={560} height={220}
+          style={{ display:'block', background:'#fff', touchAction:'none', width:'100%', height:'132px', pointerEvents:'none' }}/>
+        <span style={{ position:'absolute', top:6, right:6, background:'rgba(0,0,0,0.55)', color:'#fff', borderRadius:'4px', padding:'3px 6px', fontSize:'10px', fontWeight:600, display:'flex', alignItems:'center', gap:'4px', pointerEvents:'none' }}>
+          <Maximize2 size={10}/> Expand
+        </span>
+        {!hasStrokes && <p style={{ position:'absolute', top:'50%', left:'50%', transform:'translate(-50%,-50%)', fontSize:'12px', color:'#888', pointerEvents:'none', textAlign:'center', width:'100%', margin:0 }}>Click to sign in large pad</p>}
       </div>
       <div style={{ display:'flex', gap:'8px' }}>
         <button onClick={clear} style={{ flex:1, height:'34px', borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg4)', color:ink, cursor:'pointer', fontSize:'12px', fontWeight:600, display:'flex', alignItems:'center', justifyContent:'center', gap:'6px' }}>
@@ -67,6 +106,33 @@ function DrawTab({ onSig, ink }) {
           Use This
         </button>
       </div>
+
+      {expanded && (
+        <div onClick={e => e.target === e.currentTarget && finishModal()}
+          style={{ position:'fixed', inset:0, zIndex:9999, background:'rgba(0,0,0,0.68)', display:'flex', alignItems:'center', justifyContent:'center', padding:'20px' }}>
+          <div style={{ background:'var(--bg2)', border:'1px solid var(--border)', borderRadius:'12px', padding:'16px', width:'min(760px, 95vw)', boxShadow:'0 20px 60px rgba(0,0,0,0.55)', display:'flex', flexDirection:'column', gap:'12px' }}>
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+              <span style={{ fontSize:'14px', fontWeight:700, color:ink }}>Draw Your Signature</span>
+              <button onClick={() => setExpanded(false)} style={{ background:'none', border:'none', color:ink, cursor:'pointer', padding:'4px', display:'flex' }} aria-label="Close"><X size={16}/></button>
+            </div>
+            <div style={{ position:'relative', borderRadius:'8px', overflow:'hidden', border:'1.5px solid var(--border)' }}>
+              <canvas ref={modalCvRef} width={760} height={320}
+                style={{ display:'block', background:'#fff', cursor:'crosshair', touchAction:'none', width:'100%', height:'auto', maxHeight:'55vh' }}
+                onMouseDown={e => start(e, modalCvRef)} onMouseMove={e => move(e, modalCvRef, 4)} onMouseUp={stop} onMouseLeave={stop}
+                onTouchStart={e => start(e, modalCvRef)} onTouchMove={e => move(e, modalCvRef, 4)} onTouchEnd={stop}/>
+              {!hasStrokes && <p style={{ position:'absolute', top:'50%', left:'50%', transform:'translate(-50%,-50%)', fontSize:'14px', color:'#999', pointerEvents:'none', margin:0 }}>Sign here</p>}
+            </div>
+            <div style={{ display:'flex', gap:'10px', justifyContent:'flex-end' }}>
+              <button onClick={clear} style={{ height:'38px', padding:'0 16px', borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg4)', color:ink, cursor:'pointer', fontSize:'13px', fontWeight:600, display:'flex', alignItems:'center', gap:'6px' }}>
+                <Trash2 size={14}/> Clear
+              </button>
+              <button onClick={finishModal} style={{ height:'38px', padding:'0 22px', borderRadius:'6px', border:'none', background:'var(--brand)', color:'#fff', cursor:'pointer', fontSize:'13px', fontWeight:700, display:'flex', alignItems:'center', gap:'6px' }}>
+                <Check size={14}/> Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -90,12 +156,14 @@ function TypeTab({ onSig, ink }) {
     <div style={{ display:'flex', flexDirection:'column', gap:'8px' }}>
       <input value={text} onChange={e=>setText(e.target.value)} placeholder="Type your name…"
         style={{ background:'var(--bg4)', color:ink, border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', fontSize:'12px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
-      {HANDWRITING_FONTS.map((f,i) => (
-        <button key={f.name} onClick={() => setSel(i)}
-          style={{ padding:'8px 12px', borderRadius:'6px', textAlign:'left', cursor:'pointer', border:`2px solid ${sel===i?'var(--brand)':'var(--border)'}`, background:sel===i?'rgba(249,115,22,0.12)':'#fff', color:'#111', fontFamily:f.css, fontSize:'18px' }}>
-          {text || 'Signature'}
-        </button>
-      ))}
+      <div style={{ maxHeight:'220px', overflowY:'auto', display:'flex', flexDirection:'column', gap:'6px' }}>
+        {HANDWRITING_FONTS.map((f,i) => (
+          <button key={f.name} onClick={() => setSel(i)}
+            style={{ padding:'8px 12px', borderRadius:'6px', textAlign:'left', cursor:'pointer', border:`2px solid ${sel===i?'var(--brand)':'var(--border)'}`, background:sel===i?'#fff7ed':'#fff', color:'#111', fontFamily:f.css, fontSize:'20px', flexShrink:0 }}>
+            {text || 'Signature'}
+          </button>
+        ))}
+      </div>
       <button onClick={confirm} disabled={!text.trim()}
         style={{ height:'34px', borderRadius:'6px', border:'none', background:text.trim()?'var(--brand)':'var(--bg4)', color:text.trim()?'#fff':ink, cursor:text.trim()?'pointer':'not-allowed', fontWeight:700, fontSize:'12px' }}>
         Use This
@@ -133,6 +201,7 @@ export default function SignPDFPage({ onBack, dark, onToggleTheme, onGoHome, sho
   // sigsByPage: { pageNum: [{id, sigData, x, y, w, h, locked}] }
   // x/y/w/h in display pixels relative to the rendered <img>
   const [sigsByPage, setSigsByPage] = useState({})
+  const [hiResImg,   setHiResImg]   = useState(null)
 
   const activeOp = useRef(null)
   const imgRef   = useRef(null)
@@ -155,6 +224,14 @@ export default function SignPDFPage({ onBack, dark, onToggleTheme, onGoHome, sho
   const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, accept:{'application/pdf':['.pdf']}, maxFiles:1 })
 
   const activeThumb = pages.find(p=>p.page===activePage)
+
+  useEffect(() => {
+    setHiResImg(null)
+    if (!file || !activePage) return
+    let off = false
+    getFullResPage(file, activePage, 1.6).then(t => { if (!off && t?.img) setHiResImg(t.img) }).catch(() => {})
+    return () => { off = true }
+  }, [file, activePage])
 
   // ── Place new sig on current page ─────────────────────────────────────────
   const placeSignature = () => {
@@ -443,7 +520,7 @@ export default function SignPDFPage({ onBack, dark, onToggleTheme, onGoHome, sho
                     {/* Page image — constrained to fit screen */}
                     <img
                       ref={imgRef}
-                      src={activeThumb.img}
+                      src={hiResImg || activeThumb.img}
                       alt={`Page ${activePage}`}
                       style={{ width:'100%', maxHeight:'calc(100vh - 175px)', objectFit:'contain', display:'block', boxShadow:'0 6px 40px rgba(0,0,0,0.7)', borderRadius:'6px', background:'#fff' }}
                     />

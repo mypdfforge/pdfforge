@@ -4,7 +4,7 @@ import TopBar from '../components/TopBar'
 import { Loader2, CheckCircle, AlertCircle, Type, Image as ImageIcon, Download, ChevronLeft, ChevronRight, FileText, X } from 'lucide-react'
 import { clientWatermark } from '../utils/editClient'
 import { downloadBlob } from '../utils/api'
-import { getThumbnailsProgressive } from '../utils/thumbCache'
+import { getThumbnailsProgressive, getFullResPage } from '../utils/thumbCache'
 
 const PRESET_TEXTS = ['CONFIDENTIAL','DRAFT','COPY','SAMPLE','VOID','APPROVED']
 const FONTS = ['Helvetica','Times New Roman','Courier','Arial','Georgia']
@@ -119,6 +119,7 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
   const [pageRange,   setPageRange]    = useState('all')
   const [previewCache,setPreviewCache] = useState({})
   const [previewing,  setPreviewing]   = useState(false)
+  const [hiResImg,    setHiResImg]     = useState(null)
   const [status,      setStatus]       = useState('idle')
   const [errMsg,      setErrMsg]       = useState('')
   const [pct, setPct] = useState(0)
@@ -139,16 +140,25 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
   const settings={mode,text,font,bold,italic,color,fontSize,position,tiled,opacity,rotation,imageDataUrl}
 
   useEffect(()=>{
-    if (!activeThumb?.img) return
+    setHiResImg(null)
+    if (!file || !activePage) return
+    let off = false
+    getFullResPage(file, activePage, 1.6).then(t=>{ if(!off && t?.img) setHiResImg(t.img) }).catch(()=>{})
+    return ()=>{ off = true }
+  },[file,activePage])
+
+  useEffect(()=>{
+    const baseImg = hiResImg || activeThumb?.img
+    if (!baseImg) return
     if (debRef.current) clearTimeout(debRef.current)
     debRef.current=setTimeout(async()=>{
       setPreviewing(true)
       const apply=isPageSelected(activePage,pages.length,pageRange)
-      const url=apply?await renderWatermark(activeThumb.img,settings,cvRef):activeThumb.img
+      const url=apply?await renderWatermark(baseImg,settings,cvRef):baseImg
       setPreviewCache(p=>({...p,[activePage]:url})); setPreviewing(false)
     },150)
     return()=>clearTimeout(debRef.current)
-  },[activeThumb,mode,text,font,bold,italic,color,fontSize,position,tiled,opacity,rotation,imageDataUrl,pageRange])
+  },[activeThumb,hiResImg,mode,text,font,bold,italic,color,fontSize,position,tiled,opacity,rotation,imageDataUrl,pageRange])
 
   const apply=async()=>{
     if (!file) return; if (mode==='text'&&!text.trim()) return

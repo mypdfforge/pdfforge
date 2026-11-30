@@ -81,7 +81,7 @@ async function renderPage(pdfDoc, pageNum, scale = 0.3) {
   canvas.width   = Math.floor(viewport.width)
   canvas.height  = Math.floor(viewport.height)
   await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise
-  const img = canvas.toDataURL('image/jpeg', 0.7)  // JPEG is 3-4x smaller than PNG
+  const img = canvas.toDataURL('image/jpeg', scale > 0.5 ? 0.9 : 0.7)  // higher quality for full-res previews
   page.cleanup()
   return { page: pageNum, img, width: canvas.width, height: canvas.height }
 }
@@ -209,17 +209,28 @@ export async function getThumbnails(file, _axios, _endpoint) {
 }
 
 /**
- * Full-res render of a single page (for preview/editing).
+ * Full-res render of a single page (for preview/editing), cached in memory.
  */
+const hiResCache = new Map()
+const MAX_HIRES_PAGES = 24
+
 export async function getFullResPage(file, pageNum, scale = 1.5) {
+  const key = `${fileKey(file)}::${pageNum}::${scale}`
+  if (hiResCache.has(key)) return hiResCache.get(key)
   const pdfjs       = getPdfjs()
   const arrayBuffer = await file.arrayBuffer()
   const pdfDoc      = await pdfjs.getDocument({ data: arrayBuffer }).promise
   const thumb       = await renderPage(pdfDoc, pageNum, scale)
   await pdfDoc.destroy()
+  if (hiResCache.size >= MAX_HIRES_PAGES) hiResCache.delete(hiResCache.keys().next().value)
+  hiResCache.set(key, thumb)
   return thumb
 }
 
 export function isCached(file)    { return memCache.has(fileKey(file)) }
-export function clearThumbCache() { memCache.clear() }
-export function evictFromCache(f) { memCache.delete(fileKey(f)) }  // running render just finishes into a detached array
+export function clearThumbCache() { memCache.clear(); hiResCache.clear() }
+export function evictFromCache(f) {
+  const k = fileKey(f)
+  memCache.delete(k)
+  for (const hk of hiResCache.keys()) { if (hk.startsWith(k + '::')) hiResCache.delete(hk) }
+}  // running render just finishes into a detached array
