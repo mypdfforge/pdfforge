@@ -3,7 +3,7 @@ import Dashboard from './pages/Dashboard'
 import Sidebar from './components/Sidebar'
 import CommandPalette from './components/CommandPalette'
 import FileHistory from './components/FileHistory'
-import { toolById } from './utils/tools'
+import { APP_NAME, toolById } from './utils/tools'
 import './index.css'
 
 // Heavy tool pages load on demand.
@@ -20,15 +20,22 @@ const STANDALONE = {
   ocr:       lazy(() => import('./pages/OCRToolPage')),
   translate: lazy(() => import('./pages/TranslateToolPage')),
   redact:    lazy(() => import('./pages/RedactToolPage')),
+  findreplace: lazy(() => import('./pages/FindReplaceToolPage')),
   'html-to-pdf': lazy(() => import('./pages/HtmlToPdfPage')),
   'pdf-to-pptx': lazy(() => import('./features/pdf-to-pptx/ui/PdfToPptxTool')),
 }
 const GenericTool = lazy(() => import('./pages/ToolPage'))
+const LegalPage = lazy(() => import('./pages/LegalPage'))
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
 
+const LEGAL_TITLES = { privacy: 'Privacy Policy', terms: 'Terms & Conditions' }
 const THEME_KEY = 'pdfforge-theme'
 const idFromHash = () => {
+  const path = window.location.pathname
+  if (path !== '/' && path !== '/index.html') return '404'
   const id = window.location.hash.replace(/^#\/?/, '')
-  return toolById(id) ? id : null
+  if (!id) return null
+  return (toolById(id) || LEGAL_TITLES[id]) ? id : '404'
 }
 
 export default function App() {
@@ -50,7 +57,13 @@ export default function App() {
 
   useEffect(() => {
     setCollapsed(!!toolId)
-    document.title = toolId ? `${toolById(toolId).label} — PDFForge` : 'PDFForge — PDF tools that run in your browser'
+    document.title = toolId === '404'
+      ? `Page not found: ${APP_NAME}`
+      : LEGAL_TITLES[toolId]
+        ? `${LEGAL_TITLES[toolId]}: ${APP_NAME}`
+        : toolId
+          ? `${toolById(toolId).label}: ${APP_NAME}`
+          : `${APP_NAME}: PDF tools that run in your browser`
   }, [toolId])
 
   useEffect(() => {
@@ -83,6 +96,7 @@ export default function App() {
   const go = useCallback((id, _category, files) => {
     if (files) setPendingFiles(files)
     if (!id) setPendingFiles(null)
+    if (window.location.pathname !== '/') window.history.replaceState(null, '', '/')
     window.location.hash = id ? `/${id}` : '/'
     setToolId(id || null)
     setDrawer(false)
@@ -104,6 +118,8 @@ export default function App() {
       <main className="main" id="main">
         <Suspense fallback={<p role="status" style={{ padding:40, color:'var(--text3)' }}>Loading…</p>}>
           {!toolId ? <Dashboard onSelectTool={go} onHistory={() => setHistory(true)} {...shared}/>
+           : toolId === '404' ? <NotFoundPage onGoHome={goHome}/>
+           : LEGAL_TITLES[toolId] ? <LegalPage page={toolId} onNavigate={go} {...shared}/>
            : Page  ? <Page {...shared} {...fileProps}/>
            : <GenericTool key={toolId} toolId={toolId} onSelectTool={go} {...shared} {...fileProps}/>}
         </Suspense>

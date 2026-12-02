@@ -29,24 +29,8 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
   const [suggestions, setSuggestions] = useState([])
   const [metadata,    setMetadata]    = useState(null)
   const [files,       setFiles]       = useState([])
-  const [mousePos,    setMousePos]    = useState({ x: -200, y: -200, active: false })
   const inputRef = useRef(null)
   const appendInputRef = useRef(null)
-  const containerRef = useRef(null)
-
-  const handleMouseMove = useCallback((e) => {
-    if (!containerRef.current) return
-    const rect = containerRef.current.getBoundingClientRect()
-    setMousePos({
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      active: true,
-    })
-  }, [])
-
-  const handleMouseLeave = useCallback(() => {
-    setMousePos(prev => ({ ...prev, active: false }))
-  }, [])
 
   const processFiles = useCallback(async (arr) => {
     setFiles(arr)
@@ -142,11 +126,7 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
 
   return (
     <div style={{ width: '100%', position: 'relative' }}>
-      {/* ── Drop Zone Container with Cursor Spotlight & 21st.dev Motion Border ── */}
       <div
-        ref={containerRef}
-        onMouseMove={handleMouseMove}
-        onMouseLeave={handleMouseLeave}
         onDragEnter={e => { e.preventDefault(); setDragging(true) }}
         onDragOver={e  => { e.preventDefault(); setDragging(true) }}
         onDragLeave={e => { e.preventDefault(); setDragging(false) }}
@@ -154,38 +134,23 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
         onClick={() => {
           if (files.length === 0) inputRef.current?.click()
         }}
-        className="saas-spotlight"
         style={{
           border: dragging
             ? '2px dashed var(--brand)'
             : files.length > 0
               ? '1px solid var(--border2)'
               : '1px dashed var(--border2)',
-          borderRadius: '20px',
-          padding: files.length > 0 ? '30px 24px' : '48px 32px',
-          textAlign: 'center',
+          borderRadius: 'var(--radius-lg)',
+          padding: files.length > 0 ? '24px' : '18px 20px',
+          textAlign: 'left',
           cursor: files.length === 0 ? 'pointer' : 'default',
-          background: dragging
-            ? 'var(--bg3)'
-            : 'var(--bg2)',
-          boxShadow: dragging
-            ? '0 0 0 6px rgba(234,88,12,0.18), var(--shadow-lg)'
-            : 'var(--shadow)',
-          transform: dragging ? 'scale(1.008)' : 'none',
-          transition: 'all 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
+          background: dragging ? 'var(--bg3)' : 'var(--bg2)',
+          boxShadow: dragging ? 'var(--shadow-lg)' : 'var(--shadow)',
+          transition: 'border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease',
           position: 'relative',
           overflow: 'hidden',
         }}
       >
-        {/* Dynamic Cursor-Tracking Ambient Spotlight */}
-        <div
-          className="saas-spotlight-layer"
-          style={{
-            opacity: mousePos.active || dragging ? 1 : 0,
-            background: `radial-gradient(460px circle at ${mousePos.x}px ${mousePos.y}px, var(--spotlight), transparent 75%)`,
-            transition: 'opacity 0.25s ease',
-          }}
-        />
 
         <input
           ref={inputRef}
@@ -417,56 +382,35 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
             )}
           </div>
         ) : (
-          /* ── Idle State (Hero Dropzone) ── */
-          <div style={{ position: 'relative', zIndex: 2 }}>
-            <div style={{
-              width: '56px',
-              height: '56px',
-              borderRadius: '16px',
-              background: 'var(--bg3)',
-              border: '1px solid var(--border)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'var(--brand)',
-              margin: '0 auto 16px',
-              transform: dragging ? 'scale(1.12)' : 'none',
-              transition: 'transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease',
-              boxShadow: dragging ? '0 0 20px rgba(234,88,12,0.25)' : 'none',
-            }}>
-              <UploadCloud size={28} />
+          /* ── Idle State (Compact Workbench Drop Bar) ── */
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0, flex: '1 1 280px' }}>
+              <div style={{
+                width: '40px',
+                height: '40px',
+                borderRadius: 'var(--radius)',
+                background: 'var(--bg3)',
+                border: '1px solid var(--border)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'var(--brand)',
+                flexShrink: 0,
+              }}>
+                <UploadCloud size={20} aria-hidden="true" />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <p style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)', margin: 0 }}>
+                  {dragging ? 'Release to drop your PDF' : 'Drop your PDF here, or click to browse'}
+                </p>
+                <p style={{ fontSize: '12px', color: 'var(--text3)', margin: '2px 0 0', lineHeight: 1.4 }}>
+                  Batch selection supported. Analyzes pages, text layers, and workflows locally.
+                </p>
+              </div>
             </div>
-
-            <p style={{ fontSize: '17px', fontWeight: 600, color: 'var(--text)', marginBottom: '6px' }}>
-              {dragging ? 'Release to drop your PDF right here' : 'Drop your PDF here, or click to browse'}
-            </p>
-            <p style={{ fontSize: '13px', color: 'var(--text3)', maxWidth: '440px', margin: '0 auto 20px', lineHeight: 1.5 }}>
-              Batch selection supported. We automatically analyze page counts, text layers, and suggest the fastest workflows.
-            </p>
-
-            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
-              {[
-                { label: 'Client-side processing', icon: ShieldCheck },
-                { label: 'Multi-file deck support', icon: Layers },
-                { label: 'No watermark or limits', icon: Sparkles },
-              ].map(({ label, icon: Icon }) => (
-                <span
-                  key={label}
-                  className="badge"
-                  style={{
-                    background: 'var(--bg3)',
-                    color: 'var(--text2)',
-                    borderColor: 'var(--border)',
-                    fontSize: '11px',
-                    padding: '4px 10px',
-                    height: 'auto',
-                    borderRadius: '8px'
-                  }}
-                >
-                  <Icon size={12} color="var(--brand)" /> {label}
-                </span>
-              ))}
-            </div>
+            <span className="btn btn-primary" style={{ pointerEvents: 'none', flexShrink: 0 }}>
+              Choose PDF
+            </span>
           </div>
         )}
       </div>
@@ -479,10 +423,8 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
               display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
-              fontSize: '11px',
+              fontSize: '12px',
               fontWeight: 600,
-              letterSpacing: '.04em',
-              textTransform: 'uppercase',
               color: 'var(--brand)',
               background: 'var(--bg3)',
               border: '1px solid var(--border2)',
@@ -514,55 +456,33 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
 }
 
 function SuggestionCard({ sug, onClick }) {
-  const [coords, setCoords] = useState({ x: 0, y: 0, hover: false })
-  const cardRef = useRef(null)
+  const [hover, setHover] = useState(false)
   const tool = toolById(sug.id)
   const IconComponent = tool?.icon || Sparkles
 
-  const onMouseMove = (e) => {
-    if (!cardRef.current) return
-    const rect = cardRef.current.getBoundingClientRect()
-    setCoords({
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      hover: true,
-    })
-  }
-
   return (
-    <div
-      ref={cardRef}
+    <button
+      type="button"
       onClick={onClick}
-      onMouseMove={onMouseMove}
-      onMouseEnter={() => setCoords(c => ({ ...c, hover: true }))}
-      onMouseLeave={() => setCoords(c => ({ ...c, hover: false }))}
-      className="saas-spotlight"
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
       style={{
-        background: 'var(--bg2)',
-        border: '1px solid var(--border)',
+        background: hover ? 'var(--bg3)' : 'var(--bg2)',
+        border: `1px solid ${hover ? 'var(--border2)' : 'var(--border)'}`,
         borderRadius: 'var(--radius-lg)',
         padding: '16px',
         cursor: 'pointer',
-        transition: 'border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease',
-        transform: coords.hover ? 'translateY(-2px)' : 'none',
-        boxShadow: coords.hover ? 'var(--shadow-lg)' : 'var(--shadow)',
-        borderColor: coords.hover ? 'var(--border2)' : 'var(--border)',
+        transition: 'border-color 0.15s ease, background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease',
+        transform: hover ? 'translateY(-2px)' : 'none',
+        boxShadow: hover ? 'var(--shadow-lg)' : 'var(--shadow)',
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        position: 'relative',
-        overflow: 'hidden',
+        textAlign: 'left',
+        fontFamily: 'inherit',
       }}
     >
-      <div
-        className="saas-spotlight-layer"
-        style={{
-          opacity: coords.hover ? 1 : 0,
-          background: `radial-gradient(220px circle at ${coords.x}px ${coords.y}px, var(--spotlight), transparent 75%)`,
-        }}
-      />
-
-      <div style={{ position: 'relative', zIndex: 2 }}>
+      <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
           <span className="tool-icon" style={{ width: '30px', height: '30px', borderRadius: '7px' }}>
             <IconComponent size={15} />
@@ -588,6 +508,6 @@ function SuggestionCard({ sug, onClick }) {
           Launch <ArrowRight size={11} />
         </span>
       </div>
-    </div>
+    </button>
   )
 }

@@ -1,6 +1,6 @@
 /* Hallmark · genre: modern-minimal · built: the project · redesign: polish · scope: app */
 /* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: S, generic SaaS pill and spotlight cards; stripped to crisp paper-and-ink workspace */
-/* Hallmark · dropped setMousePos, e.currentTarget.style.borderColor · removed spotlight glow and inline hover handler */
+/* Hallmark · dropped setMousePos, setCoords, handleMouseMove, handleMouseLeave, onSearch, e.currentTarget.style.borderColor · removed spotlight glow, duplicate sidebar search, and inline hover handler */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 /* ── Design tokens ─────────────────────────────────────────────

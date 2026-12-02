@@ -1,5 +1,5 @@
 import React from 'react'
-import { Home, Clock, PanelLeftClose, PanelLeft, Search, Sun, Moon, X } from 'lucide-react'
+import { Home, Clock, PanelLeftClose, PanelLeft, Sun, Moon, X } from 'lucide-react'
 import { CATEGORIES, TOOLS } from '../utils/tools'
 
 export default function Sidebar({ current, collapsed, onToggle, onNavigate, onSearch, onHistory, onClose, dark, onToggleTheme }) {
@@ -22,7 +22,6 @@ export default function Sidebar({ current, collapsed, onToggle, onNavigate, onSe
         </button>
       </div>
       <nav className="sb-nav">
-        <Item icon={Search} label="Search tools" onClick={onSearch}/>
         <Item icon={Home}   label="All tools" active={!current} onClick={() => onNavigate(null)}/>
         <Item icon={Clock}  label="Recent files" onClick={onHistory}/>
         {CATEGORIES.filter(c => c.id !== 'all').map(c => (

@@ -67,35 +67,18 @@ export default function Dashboard({ onSelectTool, onHistory, onGoHome }) {
         }
       />
       <div className="home">
-        <div style={{ marginBottom: 24 }}>
-          <h1 style={{ fontSize: 32, fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.15, color: 'var(--text)', textWrap: 'balance' }}>
-            The intelligent document workspace.
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px 16px', marginBottom: 16 }}>
+          <h1 style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.2, color: 'var(--text)', textWrap: 'balance' }}>
+            Document workspace
           </h1>
-          <p style={{ fontSize: 15, color: 'var(--text3)', margin: '10px 0 0', maxWidth: 620, lineHeight: 1.6 }}>
-            Edit, convert, organize, and sign documents directly in your browser.
-            Zero cloud uploads required for local operations.
-          </p>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text3)' }}>
+            <ShieldCheck size={14} color="var(--green)" aria-hidden="true" />
+            <span><strong style={{ color: 'var(--text2)', fontWeight: 600 }}>{nBrowser} of {TOOLS.length} tools</strong> run in your browser with zero uploads</span>
+          </span>
         </div>
 
-        {/* ── Spotlight Smart Drop Zone ── */}
-        <SmartUpload onSelectTool={onSelectTool} />
-
-        {/* ── Privacy & Trust Banner ── */}
-        <div style={{
-          display: 'flex',
-          gap: 12,
-          alignItems: 'center',
-          padding: '12px 16px',
-          background: 'var(--bg2)',
-          border: '1px solid var(--border)',
-          borderRadius: 'var(--radius)',
-          margin: '20px 0 28px',
-          boxShadow: 'var(--shadow)'
-        }}>
-          <ShieldCheck size={18} color="var(--green)" style={{ flexShrink: 0 }} />
-          <div style={{ fontSize: 13, color: 'var(--text3)', lineHeight: 1.5 }}>
-            <strong style={{ color: 'var(--text)', fontWeight: 600 }}>{nBrowser} of {TOOLS.length} tools operate 100% client-side</strong>: your documents never touch any server. Heavy conversion tools process files securely in temporary sandbox sessions with immediate deletion.
-          </div>
+        <div style={{ marginBottom: 20 }}>
+          <SmartUpload onSelectTool={onSelectTool} />
         </div>
 
         {/* ── Search & Filter Controls ── */}
