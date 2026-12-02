@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { AlertCircle, Lock, ShieldCheck, Check } from 'lucide-react'
+import { AlertCircle, Lock, ShieldCheck, Check, Minimize2, Lightbulb } from 'lucide-react'
 import { FAMILIES } from '../ui-util.js'
 import { FAMILY_LABEL, stripSubset } from '../core/fonts.ts'
 import { fitToPage } from '../core/squeeze.ts'
@@ -66,7 +66,7 @@ export default function Inspector({ session, store, doc, sel, target, issues, pa
             if (!r.squeeze) { alert(r.pages <= 1 ? 'Already fits on one page.' : 'Cannot fit on one page even at maximum tightening.'); return }
             store.applySqueeze(r.squeeze)
           }} title="Smartly adjust gaps and leading to squeeze content onto 1 page">
-            📐 Fit to 1 Page
+            <Minimize2 size={12} aria-hidden="true" /> Fit to 1 Page
           </button>
           {doc.flow?.squeeze && (
             <button className="btn btn-ghost" style={{ fontSize: 12, padding: '4px 8px' }} onClick={() => store.applySqueeze(null)}>
@@ -81,7 +81,7 @@ export default function Inspector({ session, store, doc, sel, target, issues, pa
 
       <ObjectsAndTablesSection store={store} doc={doc} cur={Math.min(cur, origPages - 1)} />
       <AtsSection store={store} onSelect={onSelect} />
-      <section className="pe-muted"><ShieldCheck size={13} style={{ verticalAlign: -2 }} /> Processed entirely in your browser. Autosaved only in this browser's storage.</section>
+      <section className="pe-muted"><ShieldCheck size={13} style={{ verticalAlign: -2 }} /> Processed entirely in your browser. Autosaved only in this browser’s storage.</section>
     </>
   )
 }
@@ -155,7 +155,7 @@ function AtsSection({ store, onSelect }) {
     <section>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => setOpen(!open)}>
         <h4 style={{ margin: 0 }}>ATS Resume Audit</h4>
-        <span className={`badge ${report.score >= 80 ? 'badge-browser' : ''}`} style={{ fontWeight: 700, color: report.score >= 80 ? 'var(--green, #10b981)' : report.score >= 55 ? '#f59e0b' : '#ef4444' }}>
+        <span className={`badge ${report.score >= 80 ? 'badge-browser' : ''}`} style={{ fontWeight: 700, color: report.score >= 80 ? 'var(--green)' : report.score >= 55 ? 'var(--gold)' : 'var(--red)' }}>
           {report.score}/100
         </span>
       </div>
@@ -167,7 +167,7 @@ function AtsSection({ store, onSelect }) {
             <button key={f.id} className="pe-card pe-warn" style={{ display: 'block', width: '100%', textAlign: 'left', marginBottom: 6, cursor: 'pointer', font: 'inherit', color: 'inherit' }}
               onClick={() => f.ids?.[0] && onSelect({ kind: 'el', id: f.ids[0] }, null)}>
               <b>{f.severity.toUpperCase()}:</b> {f.message}
-              <div className="pe-muted" style={{ marginTop: 2, fontSize: 11 }}>💡 Fix: {f.fix}</div>
+              <div className="pe-muted" style={{ marginTop: 2, fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}><Lightbulb size={11} aria-hidden="true" /> Fix: {f.fix}</div>
             </button>
           ))}
         </div>
@@ -219,7 +219,7 @@ function ObjectsAndTablesSection({ store, doc, cur }) {
                 <span className="badge" style={{ fontSize: 10 }}>{o.flow}</span>
               </div>
               {o.locked ? (
-                <div className="pe-muted" style={{ fontSize: 11, color: '#f59e0b', marginTop: 2 }}>{o.locked}</div>
+                <div className="pe-muted" style={{ fontSize: 11, color: 'var(--gold)', marginTop: 2 }}>{o.locked}</div>
               ) : (
                 <div className="pe-actions" style={{ marginTop: 4 }}>
                   <button className="btn btn-ghost" style={{ fontSize: 11, padding: '2px 6px' }}

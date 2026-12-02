@@ -203,15 +203,15 @@ export default function PDFEditor({ sessionId, pages: initialPages, onBlocksChan
             />
 
             {/* Hint */}
-            <p style={{ fontSize:'11px', color:'var(--text3)', marginBottom:'16px' }}>
-              <kbd style={{ background:'var(--bg3)', border:'1px solid var(--border2)', borderRadius:'4px', padding:'1px 6px', color:'var(--text3)', fontSize:'11px' }}>Enter</kbd> = new line &nbsp;·&nbsp;
-              <kbd style={{ background:'var(--bg3)', border:'1px solid var(--border2)', borderRadius:'4px', padding:'1px 6px', color:'var(--text3)', fontSize:'11px' }}>Ctrl+Enter</kbd> = save &nbsp;·&nbsp;
-              <kbd style={{ background:'var(--bg3)', border:'1px solid var(--border2)', borderRadius:'4px', padding:'1px 6px', color:'var(--text3)', fontSize:'11px' }}>Esc</kbd> = cancel
+            <p style={{ fontSize:'11px', color:'var(--text3)', marginBottom:'16px', display:'flex', flexWrap:'wrap', gap:'12px' }}>
+              <span><kbd style={{ background:'var(--bg3)', border:'1px solid var(--border2)', borderRadius:'4px', padding:'1px 6px', color:'var(--text3)', fontSize:'11px' }}>Enter</kbd> new line</span>
+              <span><kbd style={{ background:'var(--bg3)', border:'1px solid var(--border2)', borderRadius:'4px', padding:'1px 6px', color:'var(--text3)', fontSize:'11px' }}>Ctrl+Enter</kbd> save</span>
+              <span><kbd style={{ background:'var(--bg3)', border:'1px solid var(--border2)', borderRadius:'4px', padding:'1px 6px', color:'var(--text3)', fontSize:'11px' }}>Esc</kbd> cancel</span>
             </p>
 
             {/* Buttons */}
             <div style={{ display:'flex', gap:'10px' }}>
-              <button onClick={saveEdit} style={{ flex:1, padding:'12px', background:'var(--accent)', color:'#fff', border:'none', borderRadius:'10px', cursor:'pointer', fontWeight:600, fontSize:'14px', boxShadow:'0 4px 16px rgba(234,88,12,0.35)', display:'flex', alignItems:'center', justifyContent:'center', gap:'6px' }}>
+              <button onClick={saveEdit} style={{ flex:1, padding:'12px', background:'var(--accent)', color:'var(--ink-on-accent)', border:'none', borderRadius:'10px', cursor:'pointer', fontWeight:600, fontSize:'14px', boxShadow:'var(--shadow-lg)', display:'flex', alignItems:'center', justifyContent:'center', gap:'6px', whiteSpace:'nowrap' }}>
                 <Check size={16}/> Save changes (Ctrl+Enter)
               </button>
               <button onClick={() => setPopup(null)} className="btn btn-ghost" style={{ padding:'0 20px', height:'42px', fontSize:'14px' }}>
@@ -232,14 +232,15 @@ export default function PDFEditor({ sessionId, pages: initialPages, onBlocksChan
           <button onClick={() => setScale(s => Math.min(2.5, +(s+0.15).toFixed(2)))} style={zBtn}>+</button>
           <div style={{ width:'1px', height:'16px', background:'var(--border)', margin:'0 4px' }} />
           <span style={{ fontSize:'12px', color: pdfReady ? 'var(--green)' : 'var(--gold)' }}>
-            {pdfReady ? `✓ ${totalBlocks} zones — click any to edit` : 'Loading PDF…'}
+            {pdfReady ? `✓ ${totalBlocks} zones: click any to edit` : 'Loading PDF…'}
           </span>
         </div>
 
         {/* Pages */}
         {pages.map((pg, pageIdx) => (
-          <div key={pg.page} style={{ position:'relative', width:px(pg.width), height:px(pg.height), background:'#fff', boxShadow:'0 4px 40px rgba(0,0,0,0.5)', flexShrink:0 }}>
+          <div key={pg.page} style={{ position:'relative', width:px(pg.width), height:px(pg.height), background:'var(--paper)', boxShadow:'var(--shadow-page)', flexShrink:0 }}>
             <canvas
+              aria-label={`PDF page ${pg.page}`}
               ref={el => { canvasRefs.current[pg.page] = el; if (el) ctxRefs.current[pg.page] = el.getContext('2d') }}
               style={{ position:'absolute', top:0, left:0, zIndex:1, pointerEvents:'none', display:'block' }}
             />

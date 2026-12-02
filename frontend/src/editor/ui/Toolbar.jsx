@@ -1,5 +1,5 @@
 import React from 'react'
-import { ArrowLeft, Undo2, Redo2, ZoomIn, Download, Bold, Italic, Underline, Strikethrough, AlignLeft, AlignCenter, AlignRight, AlignJustify, Paintbrush, Highlighter, Trash2, Search, History, Plus, Loader2, Check, AlertCircle, ShieldCheck, Type, PanelLeft } from 'lucide-react'
+import { ArrowLeft, Undo2, Redo2, ZoomIn, ZoomOut, Zap, Download, Bold, Italic, Underline, Strikethrough, AlignLeft, AlignCenter, AlignRight, AlignJustify, Paintbrush, Highlighter, Trash2, Search, History, Plus, Loader2, Check, AlertCircle, ShieldCheck, Type, PanelLeft } from 'lucide-react'
 import { hex, rgb, FAMILIES } from '../ui-util.js'
 
 const SAVE = {
@@ -24,7 +24,7 @@ export function TopBar({ doc, store, saveState, saveDetail, zoom, setZoom, onBac
       <Btn icon={<Undo2 size={15} />} label="Undo (Ctrl+Z)" disabled={!store.canUndo} onClick={() => store.undo()} />
       <Btn icon={<Redo2 size={15} />} label="Redo (Ctrl+Shift+Z)" disabled={!store.canRedo} onClick={() => store.redo()} />
       <div className="pe-sep" />
-      <button className="pe-tb" aria-label="Zoom out" title="Zoom out" onClick={() => setZoom(Math.max(0.4, +(zoom - 0.1).toFixed(2)))}>–</button>
+      <Btn icon={<ZoomOut size={15} />} label="Zoom out" onClick={() => setZoom(Math.max(0.4, +(zoom - 0.1).toFixed(2)))} />
       <span style={{ fontSize: 12, minWidth: 40, textAlign: 'center' }} aria-live="polite">{Math.round(zoom * 100)}%</span>
       <Btn icon={<ZoomIn size={15} />} label="Zoom in" onClick={() => setZoom(Math.min(3, +(zoom + 0.1).toFixed(2)))} />
       <div className="pe-sep" />
@@ -43,13 +43,13 @@ export function TopBar({ doc, store, saveState, saveDetail, zoom, setZoom, onBac
             padding: '3px 10px',
             fontWeight: 600,
             borderRadius: 6,
-            background: doc.flow?.enabled ? 'var(--brand, #3b82f6)' : 'transparent',
-            color: doc.flow?.enabled ? '#ffffff' : 'inherit',
-            border: doc.flow?.enabled ? '1px solid var(--brand, #3b82f6)' : '1px solid rgba(128,128,128,0.3)',
+            background: doc.flow?.enabled ? 'var(--brand)' : 'transparent',
+            color: doc.flow?.enabled ? 'var(--ink-on-accent)' : 'inherit',
+            border: doc.flow?.enabled ? '1px solid var(--brand)' : '1px solid var(--border2)',
             cursor: 'pointer'
           }}
           title="Push following text down as you type, per column (Word-like fluid reflow)">
-          ⚡ Live Flow: {doc.flow?.enabled ? 'ON' : 'OFF'}
+          <Zap size={12} aria-hidden="true" /> Live Flow: {doc.flow?.enabled ? 'ON' : 'OFF'}
         </button>
       )}
       <Btn icon={<Search size={15} />} label="Find & replace" onClick={onFind} />
@@ -72,7 +72,7 @@ export function FormatBar({ store, target, style, tool, setTool, onApplyAll, mat
       <select className="pe-sel" aria-label="Font family" disabled={off} value={s.family} onChange={(e) => set({ family: e.target.value }, 'Font family')}>
         {FAMILIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
-      <button className="pe-tb" disabled={off} aria-label="Decrease font size" onClick={() => set({ size: Math.max(4, +(s.size - 0.5).toFixed(2)) }, 'Font size')}>–</button>
+      <button className="pe-tb" disabled={off} aria-label="Decrease font size" onClick={() => set({ size: Math.max(4, +(s.size - 0.5).toFixed(2)) }, 'Font size')}>-</button>
       <input className="pe-num" type="number" step="0.5" min="4" max="200" aria-label="Font size" disabled={off} value={+s.size.toFixed(2)} onChange={(e) => { const v = parseFloat(e.target.value); if (v >= 4 && v <= 200) set({ size: v }, 'Font size') }} />
       <button className="pe-tb" disabled={off} aria-label="Increase font size" onClick={() => set({ size: Math.min(200, +(s.size + 0.5).toFixed(2)) }, 'Font size')}>+</button>
       <div className="pe-sep" />

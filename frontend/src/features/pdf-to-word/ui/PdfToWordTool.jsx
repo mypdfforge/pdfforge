@@ -412,7 +412,7 @@ export default function PdfToWordTool({
             >
               <button
                 type="button"
-                style={primaryBtn(running || readyCount === 0)}
+                style={{ ...primaryBtn(running || readyCount === 0), whiteSpace: 'nowrap' }}
                 disabled={running || readyCount === 0}
                 onClick={start}
               >

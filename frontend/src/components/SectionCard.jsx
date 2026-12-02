@@ -72,7 +72,7 @@ export default function SectionCard({ section, onChange }) {
             </select>
             <div style={{ width:'1px', height:'18px', background:'var(--border)' }}/>
             <button onClick={()=>setBold(b=>!b)}
-              style={{ width:'28px', height:'28px', display:'flex', alignItems:'center', justifyContent:'center', borderRadius:'6px', border:'1px solid var(--border)', background:bold?'var(--accent)':'var(--bg3)', color:bold?'#fff':'var(--text3)', cursor:'pointer', fontWeight:700, fontSize:'13px' }}>B</button>
+              style={{ width:'28px', height:'28px', display:'flex', alignItems:'center', justifyContent:'center', borderRadius:'6px', border:'1px solid var(--border)', background:bold?'var(--accent)':'var(--bg3)', color:bold?'var(--ink-on-accent)':'var(--text3)', cursor:'pointer', fontWeight:700, fontSize:'13px' }}>B</button>
             <div style={{ flex:1 }}/>
             {/* Char counter */}
             {charLimit < 999 && (
@@ -85,7 +85,7 @@ export default function SectionCard({ section, onChange }) {
               <RotateCcw size={10}/> Cancel
             </button>
             <button onClick={commit}
-              style={{ display:'flex', alignItems:'center', gap:'3px', fontSize:'12px', color:'#fff', background:'var(--accent)', border:'none', borderRadius:'6px', padding:'4px 12px', cursor:'pointer' }}>
+              style={{ display:'flex', alignItems:'center', gap:'3px', fontSize:'12px', color:'var(--ink-on-accent)', background:'var(--accent)', border:'none', borderRadius:'6px', padding:'4px 12px', cursor:'pointer' }}>
               <Check size={10}/> Save
             </button>
           </div>

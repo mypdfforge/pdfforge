@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react'
 import { useDropzone } from 'react-dropzone'
 import TopBar from '../components/TopBar'
-import { Loader2, CheckCircle, AlertCircle, Type, Image as ImageIcon, Download, ChevronLeft, ChevronRight, FileText, X } from 'lucide-react'
+import { Loader2, CheckCircle, AlertCircle, Type, Image as ImageIcon, Download, ChevronLeft, ChevronRight, FileText, X, ArrowUpLeft, ArrowUp, ArrowUpRight, ArrowLeft, Circle, ArrowRight, ArrowDownLeft, ArrowDown, ArrowDownRight } from 'lucide-react'
 import { clientWatermark } from '../utils/editClient'
 import { downloadBlob } from '../utils/api'
 import { getThumbnailsProgressive, getFullResPage } from '../utils/thumbCache'
@@ -9,7 +9,11 @@ import { getThumbnailsProgressive, getFullResPage } from '../utils/thumbCache'
 const PRESET_TEXTS = ['CONFIDENTIAL','DRAFT','COPY','SAMPLE','VOID','APPROVED']
 const FONTS = ['Helvetica','Times New Roman','Courier','Arial','Georgia']
 const POSITIONS = ['top-left','top-center','top-right','middle-left','middle-center','middle-right','bottom-left','bottom-center','bottom-right']
-const POS_ICONS  = {'top-left':'↖','top-center':'↑','top-right':'↗','middle-left':'←','middle-center':'·','middle-right':'→','bottom-left':'↙','bottom-center':'↓','bottom-right':'↘'}
+const POS_ICONS = {
+  'top-left': ArrowUpLeft, 'top-center': ArrowUp, 'top-right': ArrowUpRight,
+  'middle-left': ArrowLeft, 'middle-center': Circle, 'middle-right': ArrowRight,
+  'bottom-left': ArrowDownLeft, 'bottom-center': ArrowDown, 'bottom-right': ArrowDownRight,
+}
 
 function Sec({ title, children, ink, noBorder }) {
   return (
@@ -34,12 +38,15 @@ function Slider({ label, value, min, max, step, onChange, fmt, ink }) {
 function PosGrid({ value, onChange, ink }) {
   return (
     <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:'8px' }}>
-      {POSITIONS.map(pos=>(
-        <button key={pos} onClick={()=>onChange(pos)} title={pos}
-          style={{ width:'36px', height:'36px', borderRadius:'6px', border:`1px solid ${value===pos?'var(--brand)':'var(--border)'}`, background:value===pos?'var(--brand)':'var(--bg4)', color:'#fff', cursor:'pointer', fontSize:'14px', display:'flex', alignItems:'center', justifyContent:'center', ...(value!==pos&&{color:ink}) }}>
-          {POS_ICONS[pos]}
-        </button>
-      ))}
+      {POSITIONS.map(pos=>{
+        const PosIcon = POS_ICONS[pos]
+        return (
+          <button key={pos} onClick={()=>onChange(pos)} title={pos} aria-label={pos}
+            style={{ width:'36px', height:'36px', borderRadius:'6px', border:`1px solid ${value===pos?'var(--brand)':'var(--border)'}`, background:value===pos?'var(--brand)':'var(--bg4)', color:value===pos?'var(--ink-on-accent)':ink, cursor:'pointer', fontSize:'14px', display:'flex', alignItems:'center', justifyContent:'center' }}>
+            <PosIcon size={14} aria-hidden="true"/>
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -170,11 +177,11 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
   }
 
   const preview=previewCache[activePage]
-  const ink = dark ? '#FFFFFF' : 'var(--text)'
+  const ink = 'var(--text)'
 
   return (
     <div style={{ height:'100vh', background:'var(--bg)', display:'flex', flexDirection:'column', overflow:'hidden' }}>
-      <canvas ref={cvRef} style={{ display:'none' }}/>
+      <canvas aria-hidden="true" ref={cvRef} style={{ display:'none' }}/>
       <TopBar onBack={onBack} title="◈ Watermark" subtitle="Add text or image watermark with live preview"
         dark={dark} onToggleTheme={onToggleTheme} onGoHome={onGoHome}
         showCategories={showCategories} activeCategory={activeCategory}
@@ -207,7 +214,7 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
             {/* Equal-width Text / Image mode tabs */}
             <div style={{ display:'flex', gap:'8px' }}>
               {[['text',<Type size={14}/>,'Text'],['image',<ImageIcon size={14}/>,'Image']].map(([m,icon,label])=>(
-                <button key={m} onClick={()=>setMode(m)} style={{ flex:1, height:'38px', display:'flex', alignItems:'center', justifyContent:'center', gap:'8px', padding:'0 12px', borderRadius:'6px', border:`1px solid ${mode===m?'var(--brand)':'var(--border)'}`, cursor:'pointer', fontSize:'13px', fontWeight:600, background:mode===m?'var(--brand)':'var(--bg3)', color:mode===m?'#fff':ink, transition:'all 0.15s' }}>{icon} {label}</button>
+                <button key={m} onClick={()=>setMode(m)} style={{ flex:1, height:'38px', display:'flex', alignItems:'center', justifyContent:'center', gap:'8px', padding:'0 12px', borderRadius:'6px', border:`1px solid ${mode===m?'var(--brand)':'var(--border)'}`, cursor:'pointer', fontSize:'13px', fontWeight:600, background:mode===m?'var(--brand)':'var(--bg3)', color:mode===m?'var(--ink-on-accent)':ink, transition:'background 0.15s, border-color 0.15s' }}>{icon} {label}</button>
               ))}
             </div>
 
@@ -241,7 +248,7 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
               <Sec title="Image" ink={ink} noBorder>
                 {!imageFile
                   ? <div {...getImgProps()} style={{ background:'var(--bg4)', border:'1px dashed var(--border)', borderRadius:'6px', padding:'16px', textAlign:'center', cursor:'pointer' }}><input {...getImgInput()}/><ImageIcon size={16} color={ink} style={{ margin:'0 auto 8px', display:'block' }}/><p style={{ fontSize:'12px', color:ink, margin:0 }}>PNG / JPG / SVG</p></div>
-                  : <div style={{ display:'flex', alignItems:'center', gap:'8px', background:'var(--bg4)', border:'1px solid var(--brand)', borderRadius:'6px', padding:'8px' }}><img src={imageDataUrl} alt="wm" style={{ height:'24px', objectFit:'contain', background:'#fff', borderRadius:'4px', padding:'2px' }}/><span style={{ fontSize:'12px', color:ink, flex:1, overflow:'hidden', textOverflow:'ellipsis' }}>{imageFile.name}</span><button onClick={()=>{setImageFile(null);setImageDataUrl(null)}} style={{ background:'none', border:'none', color:ink, cursor:'pointer', borderRadius:'6px', padding:'4px' }}>×</button></div>
+                  : <div style={{ display:'flex', alignItems:'center', gap:'8px', background:'var(--bg4)', border:'1px solid var(--brand)', borderRadius:'6px', padding:'8px' }}><img src={imageDataUrl} alt="wm" style={{ height:'24px', objectFit:'contain', background:'var(--paper)', borderRadius:'4px', padding:'2px' }}/><span style={{ fontSize:'12px', color:ink, flex:1, overflow:'hidden', textOverflow:'ellipsis' }}>{imageFile.name}</span><button onClick={()=>{setImageFile(null);setImageDataUrl(null)}} style={{ background:'none', border:'none', color:ink, cursor:'pointer', borderRadius:'6px', padding:'4px' }}>×</button></div>
                 }
                 <Slider label="Size" value={fontSize} min={5} max={100} step={1} onChange={setFontSize} fmt={v=>`${v}%`} ink={ink}/>
                 <Slider label="Rotation" value={rotation} min={-90} max={90} step={5} onChange={setRotation} fmt={v=>`${v}°`} ink={ink}/>
@@ -279,7 +286,7 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
             {errMsg && <div style={{ display:'flex', gap:'8px', background:'rgba(229,83,75,0.1)', border:'1px solid rgba(229,83,75,0.3)', borderRadius:'6px', padding:'8px 12px', fontSize:'11px', color:'var(--red)' }}><AlertCircle size={12} style={{ flexShrink:0, marginTop:'1px' }}/> {errMsg}</div>}
             <button onClick={apply}
               disabled={!file||(mode==='text'&&!text.trim())||(mode==='image'&&!imageFile)||status==='loading'}
-              style={{ width:'100%', height:'42px', flexShrink:0, marginTop:'auto', display:'flex', alignItems:'center', justifyContent:'center', gap:'8px', borderRadius:'6px', border:'none', background:status==='done'?'var(--green)':status==='loading'?'var(--bg3)':'var(--brand)', color:'#fff', fontWeight:700, fontSize:'13px', cursor:'pointer', transition:'all 0.2s' }}>
+              style={{ width:'100%', height:'42px', flexShrink:0, marginTop:'auto', display:'flex', alignItems:'center', justifyContent:'center', gap:'8px', borderRadius:'6px', border:'none', background:status==='done'?'var(--green)':status==='loading'?'var(--bg3)':'var(--brand)', color:'var(--ink-on-accent)', fontWeight:700, fontSize:'13px', cursor:'pointer', transition:'background 0.2s, opacity 0.2s', whiteSpace:'nowrap' }}>
               {status==='loading'?<><Loader2 size={14} className="spin"/> Processing {pct}%</>:status==='done'?<><CheckCircle size={14}/> Downloaded!</>:<><Download size={14}/> Download Watermarked PDF</>}
             </button>
           </div>
@@ -299,7 +306,7 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
                     <img src={p.img} alt={`p${p.page}`} style={{ width:'100%', display:'block', opacity:sel?1:0.4 }}/>
                   </div>
                   <span style={{ fontSize:'11px', fontWeight:active?700:500, color:active?'var(--brand)':ink, display:'block', textAlign:'center', marginTop:'6px' }}>p.{p.page}</span>
-                  {!sel && <div style={{ position:'absolute', top:'12px', right:'12px', background:'rgba(0,0,0,0.75)', color:'#fff', fontSize:'9px', borderRadius:'4px', padding:'2px 4px' }}>skip</div>}
+                  {!sel && <div style={{ position:'absolute', top:'12px', right:'12px', background:'var(--scrim)', color:'var(--ink-on-accent)', fontSize:'9px', borderRadius:'4px', padding:'2px 4px' }}>skip</div>}
                 </div>
               )
             })}
@@ -335,12 +342,12 @@ export default function WatermarkToolPage({ onBack, dark, onToggleTheme, onGoHom
               ) : (
                 <div style={{ textAlign:'center', width:'100%', display:'flex', flexDirection:'column', alignItems:'center' }}>
                   <p style={{ fontSize:'12px', color:ink, marginBottom:'12px', fontWeight:500 }}>
-                    Live preview — page {activePage}
+                    Live preview: page {activePage}
                     {!isPageSelected(activePage,pages.length,pageRange) && <span style={{ marginLeft:'6px' }}>(not in range)</span>}
                   </p>
                   {preview
                     ? <img src={preview} alt="preview"
-                        style={{ maxWidth:'520px', maxHeight:'calc(100vh - 210px)', width:'100%', objectFit:'contain', boxShadow:'0 6px 40px rgba(0,0,0,0.6)', borderRadius:'6px', background:'#fff', display:'block', margin:'0 auto' }}/>
+                        style={{ maxWidth:'520px', maxHeight:'calc(100vh - 210px)', width:'100%', objectFit:'contain', boxShadow:'var(--shadow-page)', borderRadius:'6px', background:'var(--paper)', display:'block', margin:'0 auto' }}/>
                     : <div style={{ display:'flex', justifyContent:'center', paddingTop:'40px' }}><Loader2 size={20} className="spin" color="var(--brand)" style={{ opacity:0.5 }}/></div>
                   }
                 </div>

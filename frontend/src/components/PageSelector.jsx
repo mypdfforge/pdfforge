@@ -98,7 +98,7 @@ export default function PageSelector({ file, onChange, selectionMode = 'multiple
                   <img src={t.img} alt={`Page ${t.page}`} style={{ width:'100%', display:'block' }}/>
                 </div>
                 {/* Checkbox overlay */}
-                <div style={{ position:'absolute', top:'4px', right:'4px', width:'18px', height:'18px', borderRadius:'50%', background: isSel ? 'var(--accent)' : 'rgba(0,0,0,0.5)', border:'2px solid #fff', display:'flex', alignItems:'center', justifyContent:'center', fontSize:'10px', color:'#fff', fontWeight:700 }}>
+                <div style={{ position:'absolute', top:'4px', right:'4px', width:'18px', height:'18px', borderRadius:'50%', background: isSel ? 'var(--accent)' : 'var(--scrim)', border:'2px solid var(--ink-on-accent)', display:'flex', alignItems:'center', justifyContent:'center', fontSize:'10px', color:'var(--ink-on-accent)', fontWeight:700 }}>
                   {isSel ? '✓' : ''}
                 </div>
                 <div style={{ textAlign:'center', fontSize:'10px', color:'var(--text3)', marginTop:'4px' }}>p.{t.page}</div>

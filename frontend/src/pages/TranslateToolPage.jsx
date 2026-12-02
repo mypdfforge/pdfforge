@@ -171,7 +171,7 @@ export default function TranslateToolPage({ onBack, dark, onToggleTheme, onGoHom
           )}
 
           <button onClick={apply} disabled={!file || state === 'loading'}
-            style={{ padding: '12px', background: state === 'done' ? 'var(--green)' : 'var(--accent)', color: '#fff', border: 'none', borderRadius: '10px', cursor: !file ? 'not-allowed' : 'pointer', fontWeight: 700, fontSize: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', boxShadow: '0 4px 16px rgba(234,88,12,0.25)', opacity: !file ? 0.5 : 1 }}>
+            style={{ padding: '12px', background: state === 'done' ? 'var(--green)' : 'var(--accent)', color: 'var(--ink-on-accent)', border: 'none', borderRadius: '10px', cursor: !file ? 'not-allowed' : 'pointer', fontWeight: 700, fontSize: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', boxShadow: 'var(--shadow-lg)', opacity: !file ? 0.5 : 1, whiteSpace: 'nowrap' }}>
             {state === 'loading' ? <><Loader2 size={15} className="spin" />Translating…</>
               : state === 'done' ? <><CheckCircle size={15} />Downloaded!</>
               : <><Languages size={15} />Translate PDF</>}

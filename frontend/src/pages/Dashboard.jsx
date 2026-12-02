@@ -2,41 +2,19 @@ import React, { useState, useRef, useCallback } from 'react'
 import { Search, LayoutGrid, List, ShieldCheck, Server, Clock, Sparkles, Zap, ArrowUpRight } from 'lucide-react'
 import TopBar from '../components/TopBar'
 import SmartUpload from '../components/SmartUpload'
-import { TOOLS, CATEGORIES, RUNS_LABEL } from '../utils/tools'
+import { APP_NAME, TOOLS, CATEGORIES, RUNS_LABEL } from '../utils/tools'
 
 function ToolCard({ tool, onClick }) {
   const browser = tool.runs === 'browser'
-  const cardRef = useRef(null)
-  const [mousePos, setMousePos] = useState({ x: 0, y: 0, hover: false })
-
-  const handleMouseMove = useCallback((e) => {
-    if (!cardRef.current) return
-    const rect = cardRef.current.getBoundingClientRect()
-    setMousePos({
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      hover: true,
-    })
-  }, [])
+  const [hovered, setHovered] = useState(false)
 
   return (
     <button
-      ref={cardRef}
-      className="tool-card saas-spotlight"
+      className="tool-card"
       onClick={() => onClick(tool.id, tool.category)}
-      onMouseMove={handleMouseMove}
-      onMouseEnter={() => setMousePos(p => ({ ...p, hover: true }))}
-      onMouseLeave={() => setMousePos(p => ({ ...p, hover: false }))}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
     >
-      {/* Interactive Cursor Spotlight Glow */}
-      <div
-        className="saas-spotlight-layer"
-        style={{
-          opacity: mousePos.hover ? 1 : 0,
-          background: `radial-gradient(260px circle at ${mousePos.x}px ${mousePos.y}px, var(--spotlight), transparent 75%)`,
-        }}
-      />
-
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, position: 'relative', zIndex: 2 }}>
         <span className="tool-icon">
           <tool.icon size={17} />
@@ -47,7 +25,7 @@ function ToolCard({ tool, onClick }) {
               {tool.label}
               {tool.multi && <span className="badge" style={{ marginLeft: 8, fontSize: 10, padding: '1px 6px', verticalAlign: 'middle' }}>Batch</span>}
             </span>
-            <ArrowUpRight size={13} color="var(--text3)" style={{ opacity: mousePos.hover ? 1 : 0, transition: 'opacity 0.15s ease' }} />
+            <ArrowUpRight size={13} color="var(--text3)" style={{ opacity: hovered ? 1 : 0, transition: 'opacity 0.15s ease' }} />
           </div>
           <p className="tool-desc" style={{ fontSize: 12, color: 'var(--text3)', lineHeight: 1.5, marginTop: 2 }}>
             {tool.desc}
@@ -89,16 +67,8 @@ export default function Dashboard({ onSelectTool, onHistory, onGoHome }) {
         }
       />
       <div className="home">
-        {/* ── Enterprise SaaS Hero ── */}
-        <div style={{ marginBottom: 28 }}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '4px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: '999px', marginBottom: 14 }}>
-            <span className="live-dot" />
-            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text2)', letterSpacing: '-0.01em' }}>
-              PDFForge 5.0 · Private Client-Side PDF Engine
-            </span>
-          </div>
-
-          <h1 style={{ fontSize: 32, fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.15, color: 'var(--text)' }}>
+        <div style={{ marginBottom: 24 }}>
+          <h1 style={{ fontSize: 32, fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.15, color: 'var(--text)', textWrap: 'balance' }}>
             The intelligent document workspace.
           </h1>
           <p style={{ fontSize: 15, color: 'var(--text3)', margin: '10px 0 0', maxWidth: 620, lineHeight: 1.6 }}>
@@ -124,7 +94,7 @@ export default function Dashboard({ onSelectTool, onHistory, onGoHome }) {
         }}>
           <ShieldCheck size={18} color="var(--green)" style={{ flexShrink: 0 }} />
           <div style={{ fontSize: 13, color: 'var(--text3)', lineHeight: 1.5 }}>
-            <strong style={{ color: 'var(--text)', fontWeight: 600 }}>{nBrowser} of {TOOLS.length} tools operate 100% client-side</strong> — your documents never touch any server. Heavy conversion tools process files securely in temporary sandbox sessions with immediate deletion.
+            <strong style={{ color: 'var(--text)', fontWeight: 600 }}>{nBrowser} of {TOOLS.length} tools operate 100% client-side</strong>: your documents never touch any server. Heavy conversion tools process files securely in temporary sandbox sessions with immediate deletion.
           </div>
         </div>
 
@@ -186,9 +156,12 @@ export default function Dashboard({ onSelectTool, onHistory, onGoHome }) {
           </div>
         )}
 
-        <div style={{ marginTop: 48, paddingTop: 20, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--text3)' }}>
-          <span>© PDFForge · Enterprise Document Infrastructure</span>
-          <span>WebAssembly & Client-Side PDF Engine</span>
+        <div style={{ marginTop: 48, paddingTop: 20, borderTop: '1px solid var(--border)', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, fontSize: 12, color: 'var(--text3)' }}>
+          <span>© {APP_NAME}</span>
+          <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
+            <a href="#/privacy" onClick={e => { e.preventDefault(); onSelectTool('privacy') }} style={{ color: 'var(--text2)', textDecoration: 'none' }}>Privacy Policy</a>
+            <a href="#/terms" onClick={e => { e.preventDefault(); onSelectTool('terms') }} style={{ color: 'var(--text2)', textDecoration: 'none' }}>Terms & Conditions</a>
+          </div>
         </div>
       </div>
     </>

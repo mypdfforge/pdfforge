@@ -76,7 +76,7 @@ function ZoomModal({ file, pageNum, rotation, onClose }) {
       style={{ position:'fixed', inset:0, zIndex:9999, background:'rgba(0,0,0,.85)', display:'flex', alignItems:'center', justifyContent:'center', padding:24 }}>
       <button className="btn btn-ghost" onClick={onClose} style={{ position:'absolute', top:16, right:16 }}><X size={14}/> Close</button>
       {src
-        ? <img src={src} alt={`Page ${pageNum}`} style={{ maxWidth:'90vw', maxHeight:'90vh', background:'#fff', borderRadius:4, transform:`rotate(${rotation}deg)` }}/>
+        ? <img src={src} alt={`Page ${pageNum}`} style={{ maxWidth:'90vw', maxHeight:'90vh', background:'var(--paper)', borderRadius:4, transform:`rotate(${rotation}deg)` }}/>
         : <Loader2 size={28} color="var(--brand)" className="spin"/>}
     </div>
   )
@@ -104,10 +104,10 @@ const PageCard = React.memo(function PageCard({ pg, num, side, ghost, src, docN,
         <div className="mp-thumb" onClick={() => !pg.deleted && !pg.blank && h.zoom(pg.id)}
           style={{ width:W, height:H, borderRadius:10, overflow:'hidden', border:`3px solid ${color}`, background:'var(--bg3)', display:'flex', alignItems:'center', justifyContent:'center', transition:'border-color .15s', cursor:'pointer' }}>
           {pg.blank
-            ? <div style={{ width:'100%', height:'100%', background:'#fff', color:'#999', fontSize:12, display:'flex', alignItems:'center', justifyContent:'center', ...(pg.deleted && { opacity:.35 }) }}>Blank</div>
+            ? <div style={{ width:'100%', height:'100%', background:'var(--paper)', color:'var(--text3)', fontSize:12, display:'flex', alignItems:'center', justifyContent:'center', ...(pg.deleted && { opacity:.35 }) }}>Blank</div>
             : pg.thumb
             ? <img src={pg.thumb} alt="" draggable={false}
-                style={{ width:'100%', height:'100%', objectFit:'contain', background:'#fff', transform:`rotate(${pg.rotation}deg)${sideways ? ' scale(.77)' : ''}`, transition:'transform .2s', ...(pg.deleted && { opacity:.35, filter:'grayscale(1)' }) }}/>
+                style={{ width:'100%', height:'100%', objectFit:'contain', background:'var(--paper)', transform:`rotate(${pg.rotation}deg)${sideways ? ' scale(.77)' : ''}`, transition:'transform .2s', ...(pg.deleted && { opacity:.35, filter:'grayscale(1)' }) }}/>
             : <div style={{ width:'85%', height:'90%', borderRadius:4, background:'linear-gradient(90deg,var(--bg2) 25%,var(--bg3) 50%,var(--bg2) 75%)', backgroundSize:'200% 100%', animation:'shimmer 1.4s infinite' }}/>}
         </div>
         {pg.deleted ? (
@@ -124,7 +124,7 @@ const PageCard = React.memo(function PageCard({ pg, num, side, ghost, src, docN,
           </div>
         )}
         <div style={{ textAlign:'center', marginTop:7, fontSize:11, fontWeight:600, color:'var(--text3)' }}>
-          <div style={{ width:W, boxSizing:'border-box', margin:'0 auto 4px', padding:'3px 6px', borderRadius:6, background:color, color:'#fff', fontSize:11, fontWeight:700, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', opacity: pg.deleted ? .5 : 1 }}>
+          <div style={{ width:W, boxSizing:'border-box', margin:'0 auto 4px', padding:'3px 6px', borderRadius:6, background:color, color:'var(--ink-on-accent)', fontSize:11, fontWeight:700, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', opacity: pg.deleted ? .5 : 1 }}>
             Doc {docN} · {pg.blank ? 'blank' : `p. ${pg.origIdx + 1}`}
           </div>
           {pg.deleted ? 'Removed' : `Page ${num}`}
@@ -157,7 +157,7 @@ const PageCard = React.memo(function PageCard({ pg, num, side, ghost, src, docN,
 
 const Act = ({ label, bg, onClick, children }) => (
   <button aria-label={label} title={label} onClick={e => { e.stopPropagation(); onClick() }}
-    style={{ width:28, height:28, borderRadius:7, border:'none', background:bg, color:'#fff', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }}>
+    style={{ width:28, height:28, borderRadius:7, border:'none', background:bg, color:'var(--ink-on-accent)', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }}>
     {children}
   </button>
 )
@@ -432,8 +432,10 @@ export default function MergeToolPage({ onBack, organize = false, exportSeparate
             </div>
 
             <div className="mp-foot">
-              <div style={{ fontSize:12, color:'var(--text2)' }}>
-                {files.length} file{files.length !== 1 && 's'} • {liveCnt} pages • ~{formatBytes(estSize)}
+              <div style={{ fontSize:12, color:'var(--text2)', display:'flex', gap:10, flexWrap:'wrap' }}>
+                <span>{files.length} file{files.length !== 1 && 's'}</span>
+                <span>{liveCnt} pages</span>
+                <span>~{formatBytes(estSize)}</span>
               </div>
               <button className="btn btn-primary" disabled={!liveCnt || state === 'loading'} onClick={() => run()}
                 style={{ height:40, background: state === 'done' ? 'var(--green)' : undefined }}>
@@ -443,7 +445,7 @@ export default function MergeToolPage({ onBack, organize = false, exportSeparate
                   : <>Merge {files.length || ''} PDF{files.length !== 1 && 's'}</>}
               </button>
               {exportSeparate && files.length > 1 && (
-                <button className="btn btn-ghost" disabled={!liveCnt || state === 'loading'} onClick={() => run(true)} style={{ height:36 }}>
+                <button className="btn btn-ghost" disabled={!liveCnt || state === 'loading'} onClick={() => run(true)} style={{ height:36, whiteSpace:'nowrap' }}>
                   Download separately (.zip)
                 </button>
               )}

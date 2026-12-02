@@ -5,6 +5,7 @@ import {
   Loader2, CheckCircle, AlertCircle,
   Bold, Italic, ChevronDown, Hash,
   FileText, X, BookOpen, ChevronLeft, ChevronRight, Download,
+  ArrowUpLeft, ArrowUp, ArrowUpRight, ArrowLeft, Circle, ArrowRight, ArrowDownLeft, ArrowDown, ArrowDownRight,
 } from 'lucide-react'
 import { clientPageNumbers } from '../utils/editClient'
 import { downloadBlob } from '../utils/api'
@@ -18,9 +19,9 @@ const POSITIONS = [
   'bottom-left', 'bottom-center', 'bottom-right',
 ]
 const POS_ICONS = {
-  'top-left':'↖', 'top-center':'↑', 'top-right':'↗',
-  'middle-left':'←', 'middle-center':'·', 'middle-right':'→',
-  'bottom-left':'↙', 'bottom-center':'↓', 'bottom-right':'↘',
+  'top-left': ArrowUpLeft, 'top-center': ArrowUp, 'top-right': ArrowUpRight,
+  'middle-left': ArrowLeft, 'middle-center': Circle, 'middle-right': ArrowRight,
+  'bottom-left': ArrowDownLeft, 'bottom-center': ArrowDown, 'bottom-right': ArrowDownRight,
 }
 
 const FORMAT_OPTIONS = [
@@ -34,22 +35,28 @@ const FORMAT_OPTIONS = [
 function PositionGrid({ value, onChange, ink }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '8px' }}>
-      {POSITIONS.map(pos => (
-        <button
-          key={pos}
-          onClick={() => onChange(pos)}
-          title={pos}
-          style={{
-            width: '36px', height: '36px', borderRadius: '6px',
-            border: `1px solid ${value === pos ? 'var(--brand)' : 'var(--border)'}`,
-            background: value === pos ? 'var(--brand)' : 'var(--bg3)',
-            color: value === pos ? '#fff' : ink,
-            cursor: 'pointer', fontSize: '14px',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            transition: 'all 0.12s',
-          }}
-        >{POS_ICONS[pos]}</button>
-      ))}
+      {POSITIONS.map(pos => {
+        const PosIcon = POS_ICONS[pos]
+        return (
+          <button
+            key={pos}
+            onClick={() => onChange(pos)}
+            title={pos}
+            aria-label={pos}
+            style={{
+              width: '36px', height: '36px', borderRadius: '6px',
+              border: `1px solid ${value === pos ? 'var(--brand)' : 'var(--border)'}`,
+              background: value === pos ? 'var(--brand)' : 'var(--bg3)',
+              color: value === pos ? 'var(--ink-on-accent)' : ink,
+              cursor: 'pointer', fontSize: '14px',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              transition: 'background 0.12s, border-color 0.12s',
+            }}
+          >
+            <PosIcon size={14} aria-hidden="true" />
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -459,10 +466,10 @@ export default function PageNumberToolPage({
               style={{
                 width: '100%', height: '42px', flexShrink: 0, marginTop: 'auto',
                 background: state === 'done' ? 'var(--green)' : state === 'loading' ? 'var(--bg3)' : 'var(--brand)',
-                color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer',
+                color: 'var(--ink-on-accent)', border: 'none', borderRadius: '6px', cursor: 'pointer',
                 fontWeight: 700, fontSize: '13px',
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-                opacity: !file ? 0.5 : 1,
+                opacity: !file ? 0.5 : 1, whiteSpace: 'nowrap',
               }}
             >
               {state === 'loading'
@@ -488,7 +495,7 @@ export default function PageNumberToolPage({
                     <img src={p.img} alt={`p${p.page}`} style={{ width: '100%', display: 'block', opacity: sel ? 1 : 0.4 }} />
                   </div>
                   <span style={{ fontSize: '11px', fontWeight: active ? 700 : 500, color: active ? 'var(--brand)' : ink, display: 'block', textAlign: 'center', marginTop: '6px' }}>p.{p.page}</span>
-                  {!sel && <div style={{ position: 'absolute', top: '12px', right: '12px', background: 'rgba(0,0,0,0.75)', color: '#fff', fontSize: '9px', borderRadius: '4px', padding: '2px 4px' }}>skip</div>}
+                  {!sel && <div style={{ position: 'absolute', top: '12px', right: '12px', background: 'var(--scrim)', color: 'var(--ink-on-accent)', fontSize: '9px', borderRadius: '4px', padding: '2px 4px' }}>skip</div>}
                 </div>
               )
             })}
@@ -523,14 +530,14 @@ export default function PageNumberToolPage({
               ) : (
                 <div style={{ textAlign: 'center', width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                   <p style={{ fontSize: '12px', color: ink, marginBottom: '12px', fontWeight: 500 }}>
-                    Live preview — page {activePage}
+                    Live preview: page {activePage}
                     {!isPageSelected(activePage, pages.length, pageRange) && <span style={{ marginLeft: '6px' }}>(not in range)</span>}
                   </p>
                   {thumbSrc ? (
                     /* position:relative wrapper lets the HTML pill overlay sit inside the image */
                     <div style={{ position: 'relative', maxWidth: '520px', width: '100%', margin: '0 auto', display: 'inline-block' }}>
                       <img src={thumbSrc} alt="preview"
-                        style={{ width: '100%', display: 'block', objectFit: 'contain', boxShadow: '0 6px 40px rgba(0,0,0,0.6)', borderRadius: '6px', background: '#fff' }} />
+                        style={{ width: '100%', display: 'block', objectFit: 'contain', boxShadow: 'var(--shadow-page)', borderRadius: '6px', background: 'var(--paper)' }} />
                       {isPageSelected(activePage, pages.length, pageRange) && pageNumText.trim() && (
                         <div style={{
                           ...overlayStyle(position),

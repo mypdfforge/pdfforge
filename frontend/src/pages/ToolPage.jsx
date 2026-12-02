@@ -1,13 +1,13 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { Upload, Loader2, CheckCircle, AlertCircle, Info, X, Download,
-         RotateCw, Trash2, Copy, ZoomIn, Undo2, FileText, ChevronUp, ChevronDown, Check, ChevronLeft, ChevronRight, Zap } from 'lucide-react'
+         RotateCw, Trash2, Copy, ZoomIn, Undo2, FileText, ChevronUp, ChevronDown, Check, ChevronLeft, ChevronRight, Zap, Search, Target, Lock, AlertTriangle } from 'lucide-react'
 import TopBar from '../components/TopBar'
 import MergeToolPage from './MergeToolPage'
 import BatchToolPage from './BatchToolPage'
 import * as api from '../utils/api'
 import { getThumbnailsProgressive, getFullResPage } from '../utils/thumbCache'
-import { clientExtract, clientDuplicatePage, clientDeletePages, clientRepair, clientRedact, clientFindReplace, clientCrop, clientPageNumbers } from '../utils/pdfClient'
+import { clientExtract, clientDuplicatePage, clientDeletePages, clientRepair, clientRedact, clientFindReplace, clientCrop, clientPageNumbers, clientScrubMetadata } from '../utils/pdfClient'
 import { clientProtect, clientUnlock } from '../utils/protectClient'
 import { clientPdfToImages, clientPdfToJpg, clientBatchPdfToImages, clientBatchPdfToJpg } from '../utils/pdfToImageClient'
 import {
@@ -30,7 +30,7 @@ const CONFIGS = {
   rotate:       { title:'Rotate Pages',      desc:'Rotate PDF pages.',                     guide:'Select pages and choose angle. Leave blank to rotate all.', fields:[{id:'degrees',label:'Angle',type:'select',options:['90','180','270'],default:'90'},{id:'pages',label:'Pages (blank=all)',placeholder:'all',default:'all'}], useSelector:true, action:(f,v)=>api.rotatePDF(f[0],v.degrees||'90',v.pages||'all'), out:'rotated.pdf', clientSide:true },
   delete:       { title:'Delete Pages',      desc:'Remove unwanted pages.',                guide:'Click thumbnails or type page numbers to delete.', fields:[{id:'pages',label:'Pages to delete',placeholder:'e.g. 1,3'}], useSelector:true, action:(f,v)=>api.deletePages(f[0],v.pages||'1'), out:'output.pdf', clientSide:true },
   duplicate:    { title:'Duplicate Page',    desc:'Duplicate a page.',                     guide:'Enter the page number to duplicate.', fields:[{id:'page',label:'Page number',placeholder:'1',default:'1'}], action:(f,v)=>clientDuplicatePage(f[0],v.page||'1'), out:'duplicated.pdf', clientSide:true },
-  compress:     { title:'Compress PDF',      desc:'Reduce file size.',                     guide:'Renders every page as compressed JPEG — works on any PDF including image-heavy ones.', fields:[], action:(f, v, onP) => api.compressPDF(f[0], onP), out:'compressed.pdf', noPreview:true, clientSide:true },
+  compress:     { title:'Compress PDF',      desc:'Reduce file size.',                     guide:'Choose a quality preset or set a target max size in MB. Original file is kept if compression does not shrink it.', fields:[{id:'preset',label:'Compression preset',type:'select',options:['balanced','high-quality','extreme'],default:'balanced'},{id:'targetMB',label:'Target max size in MB (optional)',placeholder:'e.g. 2 or 5',default:''}], action:(f, v, onP) => api.compressPDF(f[0], onP, { preset: v.preset || 'balanced', targetMB: parseFloat(v.targetMB) || 0 }), out:'compressed.pdf', noPreview:true, clientSide:true },
   repair:       { title:'Repair PDF',        desc:'Fix corrupted PDF files.',              guide:'Upload your damaged PDF.', fields:[], action:(f)=>clientRepair(f[0]), out:'repaired.pdf', noPreview:true, clientSide:true },
   images:       { title:'PDF to Images',     desc:'Convert each page to PNG (ZIP).',       guide:'Each page becomes a PNG. Upload multiple PDFs to batch-convert all their pages into one ZIP.', multi:true, fields:[], action:(f,v,onP)=>clientBatchPdfToImages(f,onP), out:(f)=>'pdf_images.zip', mime:'application/zip', noPreview:true, clientSide:true },
   'image-to-pdf':{ title:'Images to PDF',   desc:'Convert images to a PDF.',              guide:'Upload images in order.', multi:true, accept:{'image/jpeg':['.jpg','.jpeg'],'image/png':['.png'],'image/webp':['.webp'],'image/gif':['.gif'],'image/bmp':['.bmp']}, fields:[], action:(f,v,onP)=>clientImagesToPdf(f,onP), out:'from_images.pdf', mime:'application/pdf', noPreview:true, clientSide:true },
@@ -48,6 +48,7 @@ const CONFIGS = {
   protect:      { title:'Protect PDF',       desc:'Lock with a password.',                 guide:'Enter a strong password — cannot be recovered.', fields:[{id:'password',label:'Password',placeholder:'Enter password',type:'password',tip:'Keep this safe'}], action:(f,v)=>clientProtect(f[0],v.password||''), out:'protected.pdf', mime:'application/pdf', noPreview:true, clientSide:true },
   unlock:       { title:'Unlock PDF',        desc:'Remove password protection.',           guide:'Enter the current password to unlock.', fields:[{id:'password',label:'Current password',placeholder:'Enter PDF password',type:'password'}], action:(f,v)=>clientUnlock(f[0],v.password||''), out:'unlocked.pdf', mime:'application/pdf', noPreview:true, clientSide:true },
   redact:       { title:'Redact Text',       desc:'Black out sensitive text permanently.', guide:'Text is removed from the file. Pages with matches become images.', fields:[{id:'text',label:'Text to redact',placeholder:'e.g. John Smith',tip:'Cannot be undone'}], action:(f,v,onP)=>clientRedact(f[0],[{text:v.text||'',caseSensitive:false,wholeWord:false}],'black',onP), out:'redacted.pdf', mime:'application/pdf', clientSide:true },
+  'scrub-metadata': { title:'Scrub Metadata', desc:'Strip hidden author, dates, and XMP metadata.', guide:'Removes all document Info fields and embedded XMP metadata in your browser.', fields:[], action:(f)=>clientScrubMetadata(f[0]), out:'sanitized.pdf', mime:'application/pdf', noPreview:true, clientSide:true },
   findreplace:  { title:'Find & Replace',    desc:'Search and replace text across PDF.',   guide:'Pages with matches become images (text on them is no longer selectable).', fields:[{id:'find',label:'Find',placeholder:'Text to find'},{id:'replace',label:'Replace with',placeholder:'Replacement text'},{id:'match_case',label:'Match case',type:'checkbox'},{id:'whole_word',label:'Whole word only',type:'checkbox'}], action:(f,v,onP)=>clientFindReplace(f[0],v.find||'',v.replace||'',v.match_case||false,v.whole_word||false,onP), out:'replaced.pdf', mime:'application/pdf', noPreview:true, clientSide:true },
 }
 
@@ -89,8 +90,8 @@ function MultiFileSidebar({ files, onReorder, onRemove, dropZoneJSX, onRun, stat
               cursor:status==='loading'?'not-allowed':'pointer', marginTop:'4px',
               display:'flex', alignItems:'center', justifyContent:'center', gap:'7px',
               background:status==='done'?'var(--green)':status==='loading'?'var(--bg3)':'var(--accent)',
-              color:status==='loading'?'var(--text2)':'#fff',
-              boxShadow:status!=='loading'?'0 2px 14px rgba(234,88,12,0.3)':'none' }}>
+              color:status==='loading'?'var(--text2)':'var(--ink-on-accent)',
+              boxShadow:status!=='loading'?'var(--shadow)':'none' }}>
             {status==='loading' ? (
               <><Loader2 size={14} className="spin"/> Merging…</>
             ) : status==='done' ? (
@@ -129,7 +130,7 @@ function ZoomModal({ file, pageNum, onClose }) {
         backdropFilter:'blur(4px)', padding:'24px' }}>
       <div style={{ position:'relative', maxWidth:'90vw', maxHeight:'92vh', display:'flex', flexDirection:'column', gap:'10px' }}>
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
-          <span style={{ fontSize:'13px', color:'var(--text3)', fontWeight:600 }}>Page {pageNum} — Full Resolution</span>
+          <span style={{ fontSize:'13px', color:'var(--text3)', fontWeight:600 }}>Page {pageNum} (Full Resolution)</span>
           <button onClick={onClose}
             style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'8px',
               padding:'5px 12px', color:'var(--text3)', cursor:'pointer', fontSize:'12px', display:'flex', alignItems:'center', gap:'5px' }}>
@@ -142,7 +143,7 @@ function ZoomModal({ file, pageNum, onClose }) {
             </div>
           : <img src={imgSrc} alt={`Page ${pageNum}`}
               style={{ maxWidth:'85vw', maxHeight:'85vh', objectFit:'contain',
-                boxShadow:'0 8px 60px rgba(0,0,0,0.8)', borderRadius:'4px', background:'#fff' }}/>
+                boxShadow:'var(--shadow-page)', borderRadius:'4px', background:'var(--paper)' }}/>
         }
       </div>
     </div>
@@ -283,14 +284,14 @@ function UnifiedPageGrid({ file, toolId, selectedPages, onSelectionChange, onPag
 
                 {/* Soft-deleted: dark overlay + Undo */}
                 {isDeleted && (
-                  <div style={{ position:'absolute', inset:0, background:'#00000088',
+                  <div style={{ position:'absolute', inset:0, background:'var(--scrim)',
                     display:'flex', alignItems:'center', justifyContent:'center', zIndex:5 }}>
                     <button
                       onClick={e => { e.stopPropagation(); onPageAction('undelete', t._key) }}
                       title="Undo delete"
                       style={{ display:'flex', alignItems:'center', gap:'5px', padding:'6px 10px',
-                        borderRadius:'8px', border:'1px solid rgba(255,255,255,0.5)',
-                        background:'rgba(20,20,30,0.9)', color:'#fff', cursor:'pointer',
+                        borderRadius:'8px', border:'1px solid var(--border2)',
+                        background:'var(--bg2)', color:'var(--text)', cursor:'pointer',
                         fontSize:'12px', fontWeight:700 }}>
                       <Undo2 size={14}/> Undo
                     </button>
@@ -302,11 +303,11 @@ function UnifiedPageGrid({ file, toolId, selectedPages, onSelectionChange, onPag
                   position:'absolute', top:'6px', left:'6px',
                   width:'20px', height:'20px', borderRadius:'50%',
                   background: isSelected ? 'var(--accent)' : 'transparent',
-                  border: isSelected ? '2px solid #fff' : '2.5px solid #000',
+                  border: isSelected ? '2px solid var(--ink-on-accent)' : '2.5px solid var(--text)',
                   display:'flex', alignItems:'center', justifyContent:'center',
-                  color:'#fff',
-                  boxShadow: '0 1px 4px rgba(0,0,0,0.5)',
-                  transition:'all 0.12s',
+                  color:'var(--ink-on-accent)',
+                  boxShadow: 'var(--shadow)',
+                  transition:'background 0.12s, border-color 0.12s',
                   visibility: isDeleted ? 'hidden' : 'visible',
                 }}>{isSelected ? <Check size={11} strokeWidth={3}/> : null}</div>
               </div>
@@ -369,7 +370,7 @@ function ActionIcon({ title, color, border, icon, onClick }) {
       onClick={e => { e.stopPropagation(); onClick() }}
       style={{
         width:'26px', height:'26px', borderRadius:'6px', border: border ? `1px solid ${border}` : 'none',
-        background: color, color:'#fff', cursor:'pointer',
+        background: color, color:'var(--ink-on-accent)', cursor:'pointer',
         display:'flex', alignItems:'center', justifyContent:'center',
         backdropFilter:'blur(4px)', transition:'transform 0.1s',
       }}
@@ -739,7 +740,7 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
                   document.body.appendChild(a); a.click(); document.body.removeChild(a)
                   setTimeout(() => URL.revokeObjectURL(url), 1000)
                 }}
-                style={{ display:'flex', alignItems:'center', gap:'6px', fontSize:'13px', fontWeight:600, color:'#fff', background:'var(--accent)', border:'none', borderRadius:'9px', padding:'10px 20px', cursor:'pointer' }}>
+                style={{ display:'flex', alignItems:'center', gap:'6px', fontSize:'13px', fontWeight:600, color:'var(--ink-on-accent)', background:'var(--accent)', border:'none', borderRadius:'9px', padding:'10px 20px', cursor:'pointer' }}>
                 <Download size={14}/> Download Again
               </button>
               <button
@@ -753,8 +754,8 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
             {toolId === 'word-to-pdf' && lastConvertedMode === 'quick' && files.length > 0 && (
               <div style={{ marginTop:'20px', padding:'16px', background:'var(--bg)', border:'1px solid var(--border)', borderRadius:'12px', textAlign:'center' }}>
                 {wordBlockers.length > 0 && (
-                  <div style={{ fontSize:'12px', color:'var(--amber)', background:'rgba(245,158,11,0.08)', border:'1px solid rgba(245,158,11,0.25)', borderRadius:'6px', padding:'6px 10px', marginBottom:'10px' }}>
-                    ⚠️ Notice: Layout may differ from Word (file contains: {wordBlockers.join(', ')}).
+                  <div style={{ fontSize:'12px', color:'var(--gold)', background:'var(--tint-gold)', border:'1px solid var(--tint-gold-border)', borderRadius:'6px', padding:'6px 10px', marginBottom:'10px', display:'flex', alignItems:'center', justifyContent:'center', gap:'6px' }}>
+                    <AlertTriangle size={13} aria-hidden="true"/> Notice: Layout may differ from Word (file contains: {wordBlockers.join(', ')}).
                   </div>
                 )}
                 <div style={{ fontSize:'13px', fontWeight:700, color:'var(--text)', marginBottom:'3px' }}>
@@ -771,7 +772,7 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
                     runWithMode('accurate')
                   }}
                   disabled={!isIsolated}
-                  style={{ display:'inline-flex', alignItems:'center', gap:'6px', fontSize:'12.5px', fontWeight:600, color:'#fff', background:'var(--accent)', border:'none', borderRadius:'8px', padding:'8px 16px', cursor:isIsolated?'pointer':'not-allowed', opacity:isIsolated?1:0.5 }}
+                  style={{ display:'inline-flex', alignItems:'center', gap:'6px', fontSize:'12.5px', fontWeight:600, color:'var(--ink-on-accent)', background:'var(--accent)', border:'none', borderRadius:'8px', padding:'8px 16px', cursor:isIsolated?'pointer':'not-allowed', opacity:isIsolated?1:0.5 }}
                 >
                   <Zap size={14}/> Run Accurate Convert Now
                 </button>
@@ -843,7 +844,7 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
             <div key={field.id}>
               <div style={{ display:'flex', alignItems:'center', gap:'5px', marginBottom:'4px' }}>
                 <label style={{ fontSize:'12px', color:'var(--text2)', fontWeight:500 }}>{field.label}</label>
-                {field.tip && <span style={{ fontSize:'11px', color:'var(--text3)' }}>— {field.tip}</span>}
+                {field.tip && <span style={{ fontSize:'11px', color:'var(--text3)' }}>({field.tip})</span>}
               </div>
               {field.type==='select'
                 ? <select value={vals[field.id]||field.default||''} onChange={e=>setVals(v=>({...v,[field.id]:e.target.value}))} style={{ width:'100%' }}>{field.options.map(o=><option key={o} value={o}>{o}</option>)}</select>
@@ -888,7 +889,7 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
           cursor:!files.length?'not-allowed':'pointer', opacity:!files.length?0.45:1,
           display:'flex', alignItems:'center', justifyContent:'center', gap:'7px',
           background:status==='done'?'var(--green)':status==='loading'?'var(--bg3)':'var(--accent)',
-          color:status==='loading'?'var(--text2)':'#fff', boxShadow:files.length?'0 2px 12px rgba(91,91,214,0.3)':'none' }}>
+          color:status==='loading'?'var(--text2)':'var(--ink-on-accent)', boxShadow:files.length?'var(--shadow)':'none' }}>
         {status==='loading'?<><Loader2 size={13} className="spin"/>Processing…</>:status==='done'?<><CheckCircle size={13}/>Downloaded!</>:<><Download size={13}/>{cfg.multi && files.length > 1 ? `Convert ${files.length} files` : cfg.title}</>}
       </button>
     </div>
@@ -979,7 +980,7 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
                 <div key={field.id}>
                   <div style={{ display:'flex', alignItems:'center', gap:'6px', marginBottom:'5px' }}>
                     <label style={{ fontSize:'12px', color:'var(--text2)', fontWeight:500 }}>{field.label}</label>
-                    {field.tip && <span style={{ fontSize:'11px', color:'var(--text3)' }}>— {field.tip}</span>}
+                    {field.tip && <span style={{ fontSize:'11px', color:'var(--text3)' }}>({field.tip})</span>}
                   </div>
                   {field.type==='select'
                     ? <select value={vals[field.id]||field.default||''} onChange={e=>setVals(v=>({...v,[field.id]:e.target.value}))} style={{ width:'100%' }}>{field.options.map(o=><option key={o} value={o}>{o}</option>)}</select>
@@ -998,7 +999,7 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
                 <button
                   type="button"
                   onClick={() => { setExcelMode('ocr'); runWithMode('ocr') }}
-                  style={{ background:'var(--green)', color:'#fff', border:'none', borderRadius:'7px', padding:'7px 14px', fontSize:'12.5px', fontWeight:700, cursor:'pointer', flexShrink:0 }}
+                  style={{ background:'var(--green)', color:'var(--ink-on-accent)', border:'none', borderRadius:'7px', padding:'7px 14px', fontSize:'12.5px', fontWeight:700, cursor:'pointer', flexShrink:0 }}
                 >
                   Convert with OCR (Free)
                 </button>
@@ -1014,7 +1015,7 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
                   onClick={() => runWithMode(wordMode)}
                   style={{
                     background:'var(--red)',
-                    color:'#fff',
+                    color:'var(--ink-on-accent)',
                     border:'none',
                     borderRadius:'6px',
                     padding:'4px 12px',
@@ -1066,8 +1067,8 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
                 }}
               >
                 <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', width:'100%' }}>
-                  <span style={{ fontSize:'14px', fontWeight:700, color:'var(--text)' }}>⚡ Standard (Fast)</span>
-                  {excelMode === 'standard' && <span style={{ fontSize:'10px', fontWeight:700, color:'var(--accent)', background:'rgba(91,91,214,0.12)', border:'1px solid rgba(91,91,214,0.3)', borderRadius:'12px', padding:'2px 8px' }}>Selected</span>}
+                  <span style={{ fontSize:'14px', fontWeight:700, color:'var(--text)', display:'inline-flex', alignItems:'center', gap:'6px', whiteSpace:'nowrap' }}><Zap size={14} aria-hidden="true"/> Standard (Fast)</span>
+                  {excelMode === 'standard' && <span style={{ fontSize:'10px', fontWeight:700, color:'var(--accent)', background:'var(--tint-brand)', border:'1px solid var(--spotlight-border)', borderRadius:'12px', padding:'2px 8px' }}>Selected</span>}
                 </div>
                 <p style={{ margin:0, fontSize:'11.5px', color:'var(--text3)', lineHeight:1.4 }}>
                   Instant extraction for native PDFs with selectable text, colors &amp; tables.
@@ -1083,17 +1084,17 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
                   background: excelMode === 'ocr' ? 'var(--bg2)' : 'var(--bg)',
                   cursor: !files.length || status === 'loading' ? 'not-allowed' : 'pointer',
                   opacity: !files.length ? 0.45 : 1, textAlign:'left', display:'flex', flexDirection:'column', gap:'5px',
-                  transition:'all 0.15s ease',
+                  transition:'border-color 0.15s ease, background 0.15s ease',
                 }}
               >
                 <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', width:'100%', gap:'6px' }}>
-                  <span style={{ fontSize:'14px', fontWeight:700, color:'var(--text)' }}>🔍 OCR Mode</span>
-                  <span style={{ fontSize:'10px', fontWeight:700, color:'var(--green)', background:'rgba(34,197,94,0.12)', border:'1px solid rgba(34,197,94,0.3)', borderRadius:'12px', padding:'2px 8px' }}>
-                    {excelMode === 'ocr' ? 'Selected · Free' : 'Free'}
+                  <span style={{ fontSize:'14px', fontWeight:700, color:'var(--text)', display:'inline-flex', alignItems:'center', gap:'6px', whiteSpace:'nowrap' }}><Search size={14} aria-hidden="true"/> OCR Mode</span>
+                  <span style={{ fontSize:'10px', fontWeight:700, color:'var(--green)', background:'var(--tint-green)', border:'1px solid var(--tint-green-border)', borderRadius:'12px', padding:'2px 8px', whiteSpace:'nowrap' }}>
+                    {excelMode === 'ocr' ? 'Selected (Free)' : 'Free'}
                   </span>
                 </div>
                 <p style={{ margin:0, fontSize:'11.5px', color:'var(--text3)', lineHeight:1.4 }}>
-                  For scanned or image-based PDFs. Runs 100% on-device for free — no limits.
+                  For scanned or image-based PDFs. Runs 100% on-device for free, with no limits.
                 </p>
               </button>
             </div>
@@ -1129,11 +1130,11 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
                   }}
                 >
                   <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', width:'100%' }}>
-                    <span style={{ fontSize:'14.5px', fontWeight:700, color:'var(--text)' }}>
-                      ⚡ Quick convert
+                    <span style={{ fontSize:'14.5px', fontWeight:700, color:'var(--text)', display:'inline-flex', alignItems:'center', gap:'6px', whiteSpace:'nowrap' }}>
+                      <Zap size={14} aria-hidden="true"/> Quick convert
                     </span>
                     {wordMode === 'quick' && (
-                      <span style={{ fontSize:'10px', fontWeight:700, color:'var(--green)', background:'rgba(34,197,94,0.12)', border:'1px solid rgba(34,197,94,0.3)', borderRadius:'12px', padding:'2px 8px' }}>
+                      <span style={{ fontSize:'10px', fontWeight:700, color:'var(--green)', background:'var(--tint-green)', border:'1px solid var(--tint-green-border)', borderRadius:'12px', padding:'2px 8px' }}>
                         Selected
                       </span>
                     )}
@@ -1164,20 +1165,20 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
                     display:'flex',
                     flexDirection:'column',
                     gap:'6px',
-                    boxShadow: wordMode === 'accurate' ? '0 2px 10px rgba(91,91,214,0.18)' : 'none',
-                    transition:'all 0.15s ease',
+                    boxShadow: wordMode === 'accurate' ? 'var(--shadow)' : 'none',
+                    transition:'border-color 0.15s ease, background 0.15s ease',
                   }}
                 >
                   <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', width:'100%', gap:'6px' }}>
-                    <span style={{ fontSize:'14.5px', fontWeight:700, color:'var(--text)' }}>
-                      🎯 Accurate convert
+                    <span style={{ fontSize:'14.5px', fontWeight:700, color:'var(--text)', display:'inline-flex', alignItems:'center', gap:'6px', whiteSpace:'nowrap' }}>
+                      <Target size={14} aria-hidden="true"/> Accurate convert
                     </span>
                     {wordMode === 'accurate' ? (
-                      <span style={{ fontSize:'10px', fontWeight:700, color:'var(--accent)', background:'rgba(91,91,214,0.12)', border:'1px solid rgba(91,91,214,0.3)', borderRadius:'12px', padding:'2px 8px', whiteSpace:'nowrap' }}>
+                      <span style={{ fontSize:'10px', fontWeight:700, color:'var(--accent)', background:'var(--tint-brand)', border:'1px solid var(--spotlight-border)', borderRadius:'12px', padding:'2px 8px', whiteSpace:'nowrap' }}>
                         Selected
                       </span>
                     ) : (
-                      <span style={{ fontSize:'10px', fontWeight:700, color:'var(--accent)', background:'rgba(91,91,214,0.12)', border:'1px solid rgba(91,91,214,0.3)', borderRadius:'12px', padding:'2px 8px', whiteSpace:'nowrap' }}>
+                      <span style={{ fontSize:'10px', fontWeight:700, color:'var(--accent)', background:'var(--tint-brand)', border:'1px solid var(--spotlight-border)', borderRadius:'12px', padding:'2px 8px', whiteSpace:'nowrap' }}>
                         Recommended
                       </span>
                     )}
@@ -1208,7 +1209,7 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
                   borderRadius: '10px',
                   border: 'none',
                   background: 'var(--accent)',
-                  color: '#fff',
+                  color: 'var(--ink-on-accent)',
                   cursor: !files.length || status === 'loading' || (wordMode === 'accurate' && !isIsolated) ? 'not-allowed' : 'pointer',
                   opacity: !files.length || (wordMode === 'accurate' && !isIsolated) ? 0.5 : 1,
                   display: 'flex',
@@ -1216,13 +1217,14 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
                   justifyContent: 'center',
                   gap: '8px',
                   marginTop: '4px',
-                  boxShadow: '0 2px 12px rgba(91,91,214,0.25)',
-                  transition: 'all 0.15s ease'
+                  boxShadow: 'var(--shadow)',
+                  transition: 'opacity 0.15s ease',
+                  whiteSpace: 'nowrap',
                 }}
               >
                 {status === 'loading' ? (
                   <>
-                    <span className="spinner" style={{ width:16, height:16, border:'2px solid rgba(255,255,255,0.3)', borderTopColor:'#fff', borderRadius:'50%', animation:'spin 0.8s linear infinite' }} />
+                    <Loader2 size={16} className="spin" aria-hidden="true" />
                     <span>Converting to PDF…</span>
                   </>
                 ) : (
@@ -1230,8 +1232,8 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
                 )}
               </button>
 
-              <div style={{ textAlign:'center', marginTop:'4px', fontSize:'11.5px', color:'var(--text3)' }}>
-                🔒 Files never leave your device. Works offline after first load.
+              <div style={{ textAlign:'center', marginTop:'4px', fontSize:'11.5px', color:'var(--text3)', display:'flex', alignItems:'center', justifyContent:'center', gap:'6px' }}>
+                <Lock size={12} aria-hidden="true"/> Files never leave your device. Works offline after first load.
               </div>
             </div>
           ) : (
@@ -1239,8 +1241,8 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
               style={{ width:'100%', padding:'11px', fontSize:'14px', fontWeight:600, borderRadius:'9px', border:'none',
                 cursor:!files.length?'not-allowed':'pointer', opacity:!files.length?0.45:1,
                 display:'flex', alignItems:'center', justifyContent:'center', gap:'8px',
-                background:status==='done'?'var(--green)':'var(--accent)', color:'#fff',
-                boxShadow:files.length?'0 2px 12px rgba(91,91,214,0.3)':'none' }}>
+                background:status==='done'?'var(--green)':'var(--accent)', color:'var(--ink-on-accent)',
+                boxShadow:files.length?'var(--shadow)':'none', whiteSpace:'nowrap' }}>
               {status==='loading'?<><Loader2 size={14} className="spin"/>Processing…</>:status==='done'?<><CheckCircle size={14}/>Downloaded!</>:<><Upload size={14}/>{cfg.multi && files.length > 1 ? `Convert ${files.length} files` : cfg.title}</>}
             </button>
           )}
@@ -1289,7 +1291,7 @@ function ClassicPageSidebar({ file, selectedPages, onSelectionChange }) {
           return (
             <div key={t.page} onClick={()=>toggle(t.page)} style={{ cursor:'pointer', position:'relative', borderRadius:'7px', overflow:'hidden', border:`2px solid ${sel?'var(--accent)':'var(--border)'}`, boxShadow:sel?'0 0 0 2px rgba(234,88,12,0.3)':'none', transition:'all 0.12s' }}>
               <img src={t.img} alt={`p${t.page}`} style={{ width:'100%', display:'block'}}/>
-              <div style={{ position:'absolute', top:'3px', right:'3px', width:'16px', height:'16px', borderRadius:'50%', background:sel?'var(--accent)':'rgba(0,0,0,0.55)', border:'2px solid #fff', display:'flex', alignItems:'center', justifyContent:'center', color:'#fff' }}>{sel?<Check size={9} strokeWidth={3}/>:null}</div>
+              <div style={{ position:'absolute', top:'3px', right:'3px', width:'16px', height:'16px', borderRadius:'50%', background:sel?'var(--accent)':'var(--scrim)', border:'2px solid var(--ink-on-accent)', display:'flex', alignItems:'center', justifyContent:'center', color:'var(--ink-on-accent)' }}>{sel?<Check size={9} strokeWidth={3}/>:null}</div>
               <div style={{ textAlign:'center', fontSize:'9px', color:'var(--text3)', padding:'2px 0', background:'var(--bg2)' }}>p.{t.page}</div>
             </div>
           )
@@ -1331,7 +1333,7 @@ function ClassicPreviewPanel({ file, selectedPages }) {
       )}
       <div style={{ flex:1, display:'flex', alignItems:'center', justifyContent:'center', padding:'24px', overflowY:'auto', background:'var(--bg3)' }}>
         {loading ? <div style={{ textAlign:'center', color:'var(--text3)' }}><Loader2 size={24} className="spin" color="var(--accent)" style={{ display:'block', margin:'0 auto 10px'}}/><p style={{ fontSize:'13px' }}>Loading preview…</p></div>
-        : thumb ? <img src={thumb.img} alt={`Page ${currentPage}`} style={{ maxWidth:'100%', maxHeight:'100%', boxShadow:'0 4px 32px rgba(0,0,0,0.4)', borderRadius:'3px', background:'#fff'}}/>
+        : thumb ? <img src={thumb.img} alt={`Page ${currentPage}`} style={{ maxWidth:'100%', maxHeight:'100%', boxShadow:'var(--shadow-page)', borderRadius:'3px', background:'var(--paper)'}}/>
         : <p style={{ color:'var(--text3)', fontSize:'13px' }}>No preview available</p>}
       </div>
     </div>

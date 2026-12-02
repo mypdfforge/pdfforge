@@ -227,12 +227,12 @@ export default function BatchToolPage(props) {
     const s = S[f.id], page = i + 1, on = s.sel.has(page), rot = rots[`${f.id}:${i}`] || 0
     const part = parts?.[f.id]?.[page] || 0
     let overlay = null, label = null, dim = false, ring = on ? cfg.ring : null
-    const badge = (bg, child) => <div style={{ position: 'absolute', top: 6, left: 6, minWidth: 22, height: 22, padding: '0 6px', borderRadius: 11, background: bg, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, zIndex: 2 }}>{child}</div>
+    const badge = (bg, child) => <div style={{ position: 'absolute', top: 6, left: 6, minWidth: 22, height: 22, padding: '0 6px', borderRadius: 11, background: bg, color: 'var(--ink-on-accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, zIndex: 2 }}>{child}</div>
     if (tool === 'delete' && on) {
-      overlay = <div style={{ position: 'absolute', inset: 0, background: 'rgba(229,83,75,.38)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={44} color="#fff" strokeWidth={3} /></div>
+      overlay = <div style={{ position: 'absolute', inset: 0, background: 'var(--tint-red)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={44} color="var(--red)" strokeWidth={3} /></div>
       label = 'Will be deleted'
-    } else if (tool === 'extract' && on) { overlay = badge('#16a34a', <Check size={13} strokeWidth={3} />); label = 'Kept' }
-    else if (tool === 'duplicate' && on) { overlay = badge('#16a34a', <><Copy size={11} />&nbsp;+{copies}</>); label = `${copies} cop${copies === 1 ? 'y' : 'ies'}` }
+    } else if (tool === 'extract' && on) { overlay = badge('var(--green)', <Check size={13} strokeWidth={3} />); label = 'Kept' }
+    else if (tool === 'duplicate' && on) { overlay = badge('var(--green)', <><Copy size={11} />&nbsp;+{copies}</>); label = `${copies} cop${copies === 1 ? 'y' : 'ies'}` }
     else if (tool === 'split' && part) { overlay = badge('var(--brand)', <><Scissors size={11} />&nbsp;{part}</>); label = `Part ${part}`; ring = 'var(--brand)' }
     if ((tool === 'extract' || tool === 'split') && s.sel.size && !on && !(tool === 'split' && splitMode === 'every')) dim = true
     return (

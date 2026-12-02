@@ -27,7 +27,7 @@ function getPdfjs() {
  * wherever any of `terms` match in the pdf.js text layer.
  * Returns a dataURL (JPEG).
  */
-async function renderPageWithRedactions(pdfDoc, pageNum, terms, fillColor, scale = 1.6) {
+async function renderPageWithRedactions(pdfDoc, pageNum, terms, fillColor, regions = [], scale = 1.6) {
   const page     = await pdfDoc.getPage(pageNum)
   const viewport = page.getViewport({ scale })
   const canvas   = document.createElement('canvas')
@@ -42,9 +42,9 @@ async function renderPageWithRedactions(pdfDoc, pageNum, terms, fillColor, scale
   const { items } = await page.getTextContent()
 
   // 3. Draw a box over every matching text item
+  const FILL_MAP = { black: '#000000', white: '#ffffff', grey: '#888888' }
   const activeTerms = terms.filter(t => t.text.trim())
   if (activeTerms.length > 0) {
-    const FILL_MAP = { black: '#000000', white: '#ffffff', grey: '#888888' }
     ctx.fillStyle = FILL_MAP[fillColor] || '#000000'
 
     for (const term of activeTerms) {
@@ -76,6 +76,15 @@ async function renderPageWithRedactions(pdfDoc, pageNum, terms, fillColor, scale
         }
         pattern.lastIndex = 0
       }
+    }
+  }
+
+  // 4. Draw user-drawn region boxes for this page
+  const pageRegions = regions.filter(r => r.page === pageNum)
+  if (pageRegions.length > 0) {
+    ctx.fillStyle = FILL_MAP[fillColor] || '#000000'
+    for (const r of pageRegions) {
+      ctx.fillRect(r.xNorm * canvas.width, r.yNorm * canvas.height, r.wNorm * canvas.width, r.hNorm * canvas.height)
     }
   }
 
@@ -111,6 +120,9 @@ export default function RedactToolPage({
   const [activePage,   setActivePage]   = useState(1)
   const [loading,      setLoading]      = useState(false)
   const [terms,        setTerms]        = useState([newTerm()])
+  const [regions,      setRegions]      = useState([]) // [{ id, page, xNorm, yNorm, wNorm, hNorm }]
+  const [termCounts,   setTermCounts]   = useState({}) // { [pageNum]: number }
+  const [dragBox,      setDragBox]      = useState(null)
   const [redactColor,  setRedactColor]  = useState('black')
   const [showPreview,  setShowPreview]  = useState(true)
   const [previewCache, setPreviewCache] = useState({})
@@ -122,11 +134,12 @@ export default function RedactToolPage({
 
   const pdfDocRef = useRef(null)   // holds the live pdf.js document
   const debRef    = useRef(null)
+  const imgRef    = useRef(null)
 
   /* ── file load ─────────────────────────────────────────────────────── */
   const loadFile = useCallback(async (f) => {
     setFile(f); setPages([]); setPreviewCache({}); setErrMsg(''); setLoading(true)
-    setTerms([newTerm()])          // Bug 1 fix: reset terms on every new file
+    setTerms([newTerm()]); setRegions([]); setTermCounts({}); setDragBox(null) // reset terms & regions on new file
     setActivePage(1)
     try {
       const pdfjs    = getPdfjs()
@@ -158,15 +171,48 @@ export default function RedactToolPage({
       setPreviewing(true)
       try {
         const dataUrl = await renderPageWithRedactions(
-          pdfDocRef.current, activePage, terms, redactColor
+          pdfDocRef.current, activePage, terms, redactColor, regions
         )
         setPreviewCache(c => ({ ...c, [activePage]: dataUrl }))
       } catch (e) { console.error('Preview error', e) }
       setPreviewing(false)
     }, 220)
     return () => clearTimeout(debRef.current)
-  // previewReady fires once doc is loaded; activePage/terms/redactColor fire on user changes
-  }, [activePage, terms, redactColor, showPreview, previewReady])
+  // previewReady fires once doc is loaded; activePage/terms/regions/redactColor fire on user changes
+  }, [activePage, terms, regions, redactColor, showPreview, previewReady])
+
+  // Count term matches per page for the Pages strip badge
+  useEffect(() => {
+    const doc = pdfDocRef.current
+    const active = terms.filter(t => t.text.trim())
+    if (!doc || !active.length) { setTermCounts({}); return }
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      const counts = {}
+      const patterns = active.map(t => {
+        const esc = t.text.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        return new RegExp(t.wholeWord ? `\\b${esc}\\b` : esc, t.caseSensitive ? 'g' : 'gi')
+      })
+      for (let n = 1; n <= doc.numPages; n++) {
+        if (cancelled) return
+        try {
+          const page = await doc.getPage(n)
+          const { items } = await page.getTextContent()
+          let c = 0
+          for (const it of items) {
+            if (!it.str) continue
+            for (const p of patterns) {
+              p.lastIndex = 0
+              while (p.exec(it.str) !== null) { c++; if (p.lastIndex === 0) break }
+            }
+          }
+          counts[n] = c
+        } catch {}
+      }
+      if (!cancelled) setTermCounts(counts)
+    }, 180)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [terms, previewReady])
 
   const activeThumb = pages.find(p => p.page === activePage)
   const previewSrc  = showPreview ? previewCache[activePage] : activeThumb?.img
@@ -176,13 +222,48 @@ export default function RedactToolPage({
   const removeTerm = id           => setTerms(t => t.filter(x => x.id !== id))
   const updateTerm = (id, patch)  => setTerms(t => t.map(x => x.id === id ? { ...x, ...patch } : x))
   const activeTerms = terms.filter(t => t.text.trim())
+  const canRedact   = activeTerms.length > 0 || regions.length > 0
+  const pageRegions = regions.filter(r => r.page === activePage)
+
+  /* ── region box drawing ──────────────────────────────────────────────── */
+  const normPoint = (e) => {
+    const rect = imgRef.current?.getBoundingClientRect()
+    if (!rect || !rect.width || !rect.height) return null
+    return {
+      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+    }
+  }
+  const onBoxDown = (e) => {
+    if (e.button !== 0) return
+    const pt = normPoint(e)
+    if (!pt) return
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+    setDragBox({ x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y })
+  }
+  const onBoxMove = (e) => {
+    if (!dragBox) return
+    const pt = normPoint(e)
+    if (pt) setDragBox(b => b ? { ...b, x1: pt.x, y1: pt.y } : null)
+  }
+  const onBoxUp = () => {
+    if (!dragBox) return
+    const xNorm = Math.min(dragBox.x0, dragBox.x1)
+    const yNorm = Math.min(dragBox.y0, dragBox.y1)
+    const wNorm = Math.abs(dragBox.x1 - dragBox.x0)
+    const hNorm = Math.abs(dragBox.y1 - dragBox.y0)
+    setDragBox(null)
+    if (wNorm > 0.01 && hNorm > 0.01) {
+      setRegions(r => [...r, { id: _nextId++, page: activePage, xNorm, yNorm, wNorm, hNorm }])
+    }
+  }
 
   /* ── apply / download ────────────────────────────────────────────────── */
   const apply = async () => {
-    if (!file || !activeTerms.length) return
+    if (!file || !canRedact) return
     setStatus('loading'); setErrMsg('')
     try {
-      const { data } = await clientRedact(file, activeTerms, redactColor)
+      const { data } = await clientRedact(file, activeTerms, redactColor, null, regions)
       downloadBlob(data, 'redacted.pdf')
       setStatus('done')
       setTimeout(() => setStatus('idle'), 3000)
@@ -209,7 +290,7 @@ export default function RedactToolPage({
           <div style={{ maxWidth: '460px', width: '100%' }}>
             <div
               {...getRootProps()}
-              style={{ background: isDragActive ? 'rgba(229,57,53,0.08)' : 'var(--bg2)', border: `2px dashed ${isDragActive ? '#e53935' : 'var(--border)'}`, borderRadius: '16px', padding: '56px 40px', textAlign: 'center', cursor: 'pointer' }}
+              style={{ background: isDragActive ? 'var(--tint-red)' : 'var(--bg2)', border: `2px dashed ${isDragActive ? 'var(--red)' : 'var(--border)'}`, borderRadius: '16px', padding: '56px 40px', textAlign: 'center', cursor: 'pointer' }}
             >
               <input {...getInputProps()} />
               <div style={{ width: '48px', height: '48px', borderRadius: '14px', background: 'var(--bg3)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px', color: 'var(--brand)' }}>
@@ -224,50 +305,50 @@ export default function RedactToolPage({
       ) : (
         <div style={{ display: 'flex', flex: 1, overflow: 'hidden', minHeight: 0 }}>
 
-          {/* ════ Panel 1 — Settings ════ */}
-          <div style={{ width: '265px', flexShrink: 0, borderRight: '1px solid var(--border)', overflowY: 'auto', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px', background: 'var(--bg2)' }}>
+          {/* ════ Panel 1 — Settings (312px, matching WatermarkToolPage) ════ */}
+          <div style={{ width: '312px', flexShrink: 0, borderRight: '1px solid var(--border)', overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '16px', background: 'var(--bg2)' }}>
 
             {/* File chip */}
-            <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: '8px', padding: '6px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ display:'flex', alignItems:'center', gap:'6px', fontSize: '11px', color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth:0 }}>
-                <FileText size={13} color="var(--brand)" style={{ flexShrink:0 }} />
+            <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: '6px', padding: '8px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <span style={{ display:'flex', alignItems:'center', gap:'8px', fontSize: '12px', fontWeight: 500, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth:0 }}>
+                <FileText size={14} color="var(--brand)" style={{ flexShrink:0 }} />
                 <span style={{ overflow:'hidden', textOverflow:'ellipsis' }}>{file.name}</span>
               </span>
-              <button onClick={() => { setFile(null); setPages([]); pdfDocRef.current = null }} style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', padding:'2px', display:'flex', alignItems:'center' }} aria-label="Remove file"><X size={13} /></button>
+              <button onClick={() => { setFile(null); setPages([]); pdfDocRef.current = null }} style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', padding:'4px', borderRadius: '6px', display:'flex', alignItems:'center', flexShrink: 0 }} aria-label="Remove file"><X size={14} /></button>
             </div>
 
             {/* ── Redact Terms ── */}
-            <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: '10px', padding: '11px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <p style={{ fontSize: '10px', fontWeight: 700, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--text3)', margin: 0 }}>Redact Terms</p>
-                <span style={{ fontSize: '10px', color: activeTerms.length ? '#e53935' : 'var(--text3)', fontWeight: 700 }}>{activeTerms.length} active</span>
+                <p style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '.04em', color: 'var(--text)', margin: 0 }}>Redact Terms</p>
+                <span style={{ fontSize: '11px', color: activeTerms.length ? 'var(--red)' : 'var(--text3)', fontWeight: 700 }}>{activeTerms.length} active</span>
               </div>
 
               {terms.map((term, idx) => {
                 const col = BADGE_COLORS[idx % BADGE_COLORS.length]
                 return (
-                  <div key={term.id} style={{ display: 'flex', flexDirection: 'column', gap: '5px', background: 'var(--bg4)', border: `1px solid ${term.text.trim() ? col + '55' : 'var(--border)'}`, borderRadius: '8px', padding: '8px 9px', transition: 'border-color 0.15s' }}>
-                    <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
+                  <div key={term.id} style={{ display: 'flex', flexDirection: 'column', gap: '8px', background: 'var(--bg4)', border: `1px solid ${term.text.trim() ? col + '55' : 'var(--border)'}`, borderRadius: '6px', padding: '8px 10px', transition: 'border-color 0.15s' }}>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                       <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: col, flexShrink: 0 }} />
                       <input
                         value={term.text}
                         onChange={e => updateTerm(term.id, { text: e.target.value })}
                         placeholder={`Term ${idx + 1}…`}
-                        style={{ flex: 1, background: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: '5px', padding: '5px 8px', fontSize: '11px', outline: 'none' }}
+                        style={{ flex: 1, background: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: '6px', padding: '8px 12px', fontSize: '13px', outline: 'none', minWidth: 0 }}
                       />
                       {terms.length > 1 && (
-                        <button onClick={() => removeTerm(term.id)} style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', padding: '2px', display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-                          <X size={12} />
+                        <button onClick={() => removeTerm(term.id)} style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                          <X size={14} />
                         </button>
                       )}
                     </div>
-                    <div style={{ display: 'flex', gap: '10px', paddingLeft: '13px' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontSize: '10px', color: 'var(--text3)' }}>
-                        <input type="checkbox" checked={term.caseSensitive} onChange={e => updateTerm(term.id, { caseSensitive: e.target.checked })} style={{ accentColor: col, width: '11px', height: '11px' }} />
+                    <div style={{ display: 'flex', gap: '12px', paddingLeft: '16px' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px', color: 'var(--text2)' }}>
+                        <input type="checkbox" checked={term.caseSensitive} onChange={e => updateTerm(term.id, { caseSensitive: e.target.checked })} style={{ accentColor: col, width: '14px', height: '14px' }} />
                         Aa case
                       </label>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontSize: '10px', color: 'var(--text3)' }}>
-                        <input type="checkbox" checked={term.wholeWord} onChange={e => updateTerm(term.id, { wholeWord: e.target.checked })} style={{ accentColor: col, width: '11px', height: '11px' }} />
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px', color: 'var(--text2)' }}>
+                        <input type="checkbox" checked={term.wholeWord} onChange={e => updateTerm(term.id, { wholeWord: e.target.checked })} style={{ accentColor: col, width: '14px', height: '14px' }} />
                         Whole word
                       </label>
                     </div>
@@ -277,20 +358,20 @@ export default function RedactToolPage({
 
               <button
                 onClick={addTerm}
-                style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', width: '100%', padding: '7px', borderRadius: '7px', border: '1.5px dashed var(--border)', background: 'transparent', color: 'var(--text3)', cursor: 'pointer', fontSize: '11px', fontWeight: 600, transition: 'all 0.15s' }}
-                onMouseEnter={e => { e.currentTarget.style.borderColor = '#e53935'; e.currentTarget.style.color = '#e53935' }}
-                onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.color = 'var(--text3)' }}
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', width: '100%', height: '36px', borderRadius: '6px', border: '1px dashed var(--border)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontSize: '12px', fontWeight: 600, transition: 'border-color 0.15s, color 0.15s' }}
+                onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--red)'; e.currentTarget.style.color = 'var(--red)' }}
+                onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.color = 'var(--text2)' }}
               >
-                <Plus size={12} /> Add another term
+                <Plus size={14} /> Add another term
               </button>
 
               {activeTerms.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                   {activeTerms.map(t => {
                     const termIdx = terms.findIndex(x => x.id === t.id)
                     const col = BADGE_COLORS[termIdx % BADGE_COLORS.length]
                     return (
-                      <span key={t.id} style={{ fontSize: '10px', fontWeight: 700, padding: '2px 8px', borderRadius: '20px', background: col + '22', color: col, border: `1px solid ${col}55` }}>
+                      <span key={t.id} style={{ fontSize: '11px', fontWeight: 700, padding: '3px 8px', borderRadius: '6px', background: col + '22', color: col, border: `1px solid ${col}55` }}>
                         {t.text.length > 16 ? t.text.slice(0, 14) + '…' : t.text}
                       </span>
                     )
@@ -299,114 +380,164 @@ export default function RedactToolPage({
               )}
             </div>
 
+            {/* ── Drawn Regions ── */}
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <p style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '.04em', color: 'var(--text)', margin: 0 }}>Drawn Boxes</p>
+                <span style={{ fontSize: '11px', color: regions.length ? 'var(--red)' : 'var(--text3)', fontWeight: 700 }}>{regions.length} total</span>
+              </div>
+              <p style={{ fontSize: '11px', color: 'var(--text3)', margin: 0, lineHeight: 1.4 }}>
+                Drag on any page preview to redact scans, images, or signatures.
+              </p>
+              {pageRegions.length > 0 && (
+                <button
+                  onClick={() => setRegions(r => r.filter(x => x.page !== activePage))}
+                  style={{ height: '32px', padding: '0 10px', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg4)', color: 'var(--text2)', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}
+                >
+                  Clear {pageRegions.length} box{pageRegions.length > 1 ? 'es' : ''} on p.{activePage}
+                </button>
+              )}
+            </div>
+
             {/* ── Fill colour ── */}
-            <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: '10px', padding: '11px 12px', display: 'flex', flexDirection: 'column', gap: '7px' }}>
-              <p style={{ fontSize: '10px', fontWeight: 700, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--text3)', margin: 0 }}>Redaction Fill</p>
-              <div style={{ display: 'flex', gap: '6px' }}>
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <p style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '.04em', color: 'var(--text)', margin: 0 }}>Redaction Fill</p>
+              <div style={{ display: 'flex', gap: '8px' }}>
                 {FILL_OPTIONS.map(opt => (
                   <button
                     key={opt.value}
                     onClick={() => setRedactColor(opt.value)}
-                    style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '5px', padding: '7px 4px', borderRadius: '8px', cursor: 'pointer', border: `2px solid ${redactColor === opt.value ? '#e53935' : 'var(--border)'}`, background: redactColor === opt.value ? 'rgba(229,57,53,0.1)' : 'var(--bg4)', transition: 'all 0.12s' }}
+                    style={{ flex: 1, height: '48px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '4px', padding: '4px', borderRadius: '6px', cursor: 'pointer', border: `1px solid ${redactColor === opt.value ? 'var(--red)' : 'var(--border)'}`, background: redactColor === opt.value ? 'var(--tint-red)' : 'var(--bg4)', transition: 'border-color 0.12s, background 0.12s' }}
                   >
-                    <div style={{ width: '26px', height: '16px', borderRadius: '3px', background: opt.swatch, border: '1px solid rgba(128,128,128,0.25)' }} />
-                    <span style={{ fontSize: '9px', color: redactColor === opt.value ? '#e53935' : 'var(--text3)', fontWeight: 700 }}>{opt.label}</span>
+                    <div style={{ width: '26px', height: '14px', borderRadius: '3px', background: opt.swatch, border: '1px solid var(--border2)' }} />
+                    <span style={{ fontSize: '11px', color: redactColor === opt.value ? 'var(--red)' : 'var(--text2)', fontWeight: 600 }}>{opt.label}</span>
                   </button>
                 ))}
               </div>
             </div>
 
             {/* ── Preview toggle ── */}
-            <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: '10px', padding: '9px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
-                <span style={{ fontSize: '11px', color: 'var(--text2)', fontWeight: 600 }}>Live Preview</span>
-                <p style={{ fontSize: '9px', color: 'var(--text3)', margin: '2px 0 0' }}>Shows exact redaction boxes</p>
+                <span style={{ fontSize: '12px', color: 'var(--text)', fontWeight: 600 }}>Live Preview</span>
+                <p style={{ fontSize: '11px', color: 'var(--text3)', margin: '2px 0 0' }}>Shows exact redaction boxes</p>
               </div>
               <button
                 onClick={() => setShowPreview(v => !v)}
-                style={{ display: 'flex', alignItems: 'center', gap: '5px', padding: '5px 10px', borderRadius: '6px', border: `1px solid ${showPreview ? '#e53935' : 'var(--border)'}`, background: showPreview ? 'rgba(229,57,53,0.12)' : 'var(--bg4)', color: showPreview ? '#e53935' : 'var(--text3)', cursor: 'pointer', fontSize: '10px', fontWeight: 700, transition: 'all 0.12s' }}
+                style={{ height: '32px', display: 'flex', alignItems: 'center', gap: '6px', padding: '0 12px', borderRadius: '6px', border: `1px solid ${showPreview ? 'var(--red)' : 'var(--border)'}`, background: showPreview ? 'var(--tint-red)' : 'var(--bg4)', color: showPreview ? 'var(--red)' : 'var(--text2)', cursor: 'pointer', fontSize: '12px', fontWeight: 600, transition: 'border-color 0.12s, background 0.12s' }}
               >
-                {showPreview ? <Eye size={11} /> : <EyeOff size={11} />}
+                {showPreview ? <Eye size={13} /> : <EyeOff size={13} />}
                 {showPreview ? 'On' : 'Off'}
               </button>
             </div>
 
             {/* ── Warning ── */}
-            <div style={{ display: 'flex', gap: '7px', background: 'rgba(229,57,53,0.07)', border: '1px solid rgba(229,57,53,0.22)', borderRadius: '8px', padding: '9px 10px', fontSize: '10px', color: '#e57373' }}>
-              <ShieldCheck size={13} style={{ flexShrink: 0, marginTop: '1px' }} />
-              <span>Redaction is <strong>permanent</strong> — text is removed from the PDF and cannot be recovered.</span>
+            <div style={{ display: 'flex', gap: '8px', background: 'var(--tint-red)', border: '1px solid var(--tint-red-border)', borderRadius: '6px', padding: '8px 12px', fontSize: '11px', color: 'var(--red)' }}>
+              <ShieldCheck size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+              <span>Redaction is <strong>permanent</strong>: text is removed from the PDF and cannot be recovered.</span>
             </div>
 
             {errMsg && (
-              <div style={{ display: 'flex', gap: '6px', background: 'rgba(229,83,75,0.1)', border: '1px solid rgba(229,83,75,0.3)', borderRadius: '7px', padding: '8px 10px', fontSize: '10px', color: 'var(--red)' }}>
-                <AlertCircle size={11} style={{ flexShrink: 0, marginTop: '1px' }} /> {errMsg}
+              <div style={{ display: 'flex', gap: '8px', background: 'rgba(229,83,75,0.1)', border: '1px solid rgba(229,83,75,0.3)', borderRadius: '6px', padding: '8px 12px', fontSize: '11px', color: 'var(--red)' }}>
+                <AlertCircle size={12} style={{ flexShrink: 0, marginTop: '1px' }} /> {errMsg}
               </div>
             )}
-            <div style={{ height: '65px', flexShrink: 0 }} />
+
+            <button
+              onClick={apply}
+              disabled={!file || status === 'loading' || !canRedact}
+              title={!canRedact ? 'Add a term or draw a redaction box' : ''}
+              style={{
+                width: '100%', height: '42px', flexShrink: 0, marginTop: 'auto',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+                borderRadius: '6px', border: 'none',
+                background: status === 'done' ? 'var(--green)' : status === 'loading' ? 'var(--bg3)' : !canRedact ? 'var(--bg4)' : 'var(--red)',
+                color: status === 'loading' || !canRedact ? 'var(--text3)' : 'var(--ink-on-accent)',
+                fontWeight: 700, fontSize: '13px',
+                cursor: (!canRedact || status === 'loading') ? 'not-allowed' : 'pointer',
+                transition: 'background 0.2s, opacity 0.2s', whiteSpace: 'nowrap',
+              }}
+            >
+              {status === 'loading'
+                ? <><Loader2 size={14} className="spin" /> Redacting…</>
+                : status === 'done'
+                  ? <><CheckCircle size={14} /> Downloaded!</>
+                  : <><Download size={14} /> Redact &amp; Download</>}
+            </button>
           </div>
 
-          {/* ════ Panel 2 — Thumbnail strip ════ */}
-          <div style={{ width: '110px', flexShrink: 0, borderRight: '1px solid var(--border)', background: 'var(--bg2)', overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
-            <div style={{ padding: '6px 8px', borderBottom: '1px solid var(--border)', fontSize: '9px', fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.06em', position: 'sticky', top: 0, background: 'var(--bg2)', zIndex: 1, display: 'flex', alignItems: 'center', gap: '4px' }}>
-              Pages {loading && <Loader2 size={9} className="spin" />}
+          {/* ════ Panel 2 — Thumbnail strip (168px, matching WatermarkToolPage) ════ */}
+          <div style={{ width: '168px', flexShrink: 0, borderRight: '1px solid var(--border)', background: 'var(--bg2)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px' }}>
+            <div style={{ padding: '6px 4px', borderBottom: '1px solid var(--border)', fontSize: '11px', fontWeight: 700, color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '.06em', position: 'sticky', top: 0, background: 'var(--bg2)', zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
+              Pages {loading && <Loader2 size={11} className="spin" />}
             </div>
-            {pages.map(p => (
-              <div key={p.page} onClick={() => setActivePage(p.page)} style={{ padding: '6px', cursor: 'pointer', background: activePage === p.page ? 'rgba(229,57,53,0.12)' : 'transparent', borderBottom: '1px solid var(--border)', transition: 'background 0.1s' }}>
-                <div style={{ border: `2px solid ${activePage === p.page ? '#e53935' : 'var(--border)'}`, borderRadius: '4px', overflow: 'hidden' }}>
-                  <img src={p.img} alt={`p${p.page}`} style={{ width: '100%', display: 'block' }} />
+            {pages.map(p => {
+              const active = activePage === p.page
+              const boxCount = regions.filter(r => r.page === p.page).length
+              const redactCount = (termCounts[p.page] || 0) + boxCount
+              return (
+                <div key={p.page} onClick={() => setActivePage(p.page)} style={{ padding: '4px', borderRadius: '6px', cursor: 'pointer', background: active ? 'var(--tint-red)' : 'transparent', transition: 'background 0.1s' }}>
+                  <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '4px' }}>
+                    <span style={{ fontSize: '10px', fontWeight: 700, padding: '1px 7px', borderRadius: '999px', background: redactCount > 0 ? 'var(--tint-red)' : 'var(--bg3)', color: redactCount > 0 ? 'var(--red)' : 'var(--text3)', border: `1px solid ${redactCount > 0 ? 'var(--tint-red-border)' : 'var(--border)'}` }}>
+                      {redactCount} redact{redactCount === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <div style={{ border: `2px solid ${active ? 'var(--red)' : 'var(--border)'}`, borderRadius: '6px', overflow: 'hidden' }}>
+                    <img src={p.img} alt={`p${p.page}`} style={{ width: '100%', display: 'block' }} />
+                  </div>
+                  <span style={{ fontSize: '11px', fontWeight: active ? 700 : 500, color: active ? 'var(--red)' : 'var(--text)', display: 'block', textAlign: 'center', marginTop: '6px' }}>p.{p.page}</span>
                 </div>
-                <span style={{ fontSize: '9px', color: activePage === p.page ? '#e53935' : 'var(--text3)', display: 'block', textAlign: 'center', marginTop: '2px' }}>p.{p.page}</span>
-              </div>
-            ))}
+              )
+            })}
           </div>
 
           {/* ════ Panel 3 — Preview workspace ════ */}
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--bg3)' }}>
 
             {/* Header bar */}
-            <div style={{ padding: '8px 16px', borderBottom: '1px solid var(--border)', background: 'var(--bg2)', display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
-              <span style={{ fontSize: '12px', color: 'var(--text)', fontWeight: 600 }}>Page {activePage} of {pages.length}</span>
-              <span style={{ fontSize: '11px', color: activeTerms.length ? '#e53935' : 'var(--text3)' }}>
-                {activeTerms.length ? `● ${activeTerms.length} term${activeTerms.length > 1 ? 's' : ''} queued` : '○ no terms set'}
+            <div style={{ padding: '8px 16px', borderBottom: '1px solid var(--border)', background: 'var(--bg2)', display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
+              <span style={{ fontSize: '13px', color: 'var(--text)', fontWeight: 600 }}>Page {activePage} of {pages.length}</span>
+              <span style={{ fontSize: '12px', color: canRedact ? 'var(--red)' : 'var(--text3)' }}>
+                {canRedact ? `● ${activeTerms.length} term${activeTerms.length === 1 ? '' : 's'}, ${regions.length} box${regions.length === 1 ? '' : 'es'}` : '○ no redactions set'}
               </span>
               {previewing && (
-                <span style={{ fontSize: '11px', color: '#e53935', marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <Loader2 size={10} className="spin" /> rendering…
+                <span style={{ fontSize: '12px', color: 'var(--red)', marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <Loader2 size={12} className="spin" /> rendering…
                 </span>
               )}
-              <div style={{ display: 'flex', gap: '5px', marginLeft: previewing ? '0' : 'auto' }}>
-                <button onClick={() => setActivePage(p => Math.max(1, p - 1))} disabled={activePage <= 1} style={{ width: '26px', height: '26px', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg3)', color: 'var(--text2)', cursor: activePage <= 1 ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: activePage <= 1 ? 0.4 : 1 }}>
-                  <ChevronLeft size={12} />
+              <div style={{ display: 'flex', gap: '8px', marginLeft: previewing ? '0' : 'auto' }}>
+                <button onClick={() => setActivePage(p => Math.max(1, p - 1))} disabled={activePage <= 1} style={{ width: '32px', height: '32px', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg3)', color: 'var(--text)', cursor: activePage <= 1 ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: activePage <= 1 ? 0.4 : 1 }}>
+                  <ChevronLeft size={14} />
                 </button>
-                <button onClick={() => setActivePage(p => Math.min(pages.length, p + 1))} disabled={activePage >= pages.length} style={{ width: '26px', height: '26px', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg3)', color: 'var(--text2)', cursor: activePage >= pages.length ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: activePage >= pages.length ? 0.4 : 1 }}>
-                  <ChevronRight size={12} />
+                <button onClick={() => setActivePage(p => Math.min(pages.length, p + 1))} disabled={activePage >= pages.length} style={{ width: '32px', height: '32px', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg3)', color: 'var(--text)', cursor: activePage >= pages.length ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: activePage >= pages.length ? 0.4 : 1 }}>
+                  <ChevronRight size={14} />
                 </button>
               </div>
             </div>
 
             {/* Preview area */}
-            <div style={{ flex: 1, overflowY: 'auto', padding: '20px', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', minHeight: 0 }}>
+            <div style={{ flex: 1, overflowY: 'auto', padding: '16px 24px', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', minHeight: 0 }}>
               {!pages.length ? (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%', color: 'var(--text3)' }}>
-                  <Loader2 size={26} color="#e53935" className="spin" style={{ marginBottom: '10px' }} />
-                  <p style={{ fontSize: '12px' }}>Loading pages…</p>
+                  <Loader2 size={26} color="var(--red)" className="spin" style={{ marginBottom: '10px' }} />
+                  <p style={{ fontSize: '13px' }}>Loading pages…</p>
                 </div>
               ) : (
-                <div style={{ textAlign: 'center', width: '100%' }}>
-                  <p style={{ fontSize: '11px', color: 'var(--text3)', marginBottom: '8px' }}>
+                <div style={{ textAlign: 'center', width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                  <p style={{ fontSize: '12px', color: 'var(--text3)', marginBottom: '12px', fontWeight: 500 }}>
                     {showPreview
-                      ? 'Live preview — solid boxes show exact redaction positions'
-                      : 'Preview off — showing original page'}
+                      ? 'Live preview: drag to draw redaction boxes'
+                      : 'Preview off: showing original page'}
                   </p>
 
                   {/* Term legend */}
                   {activeTerms.length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', justifyContent: 'center', marginBottom: '14px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'center', marginBottom: '12px' }}>
                       {activeTerms.map(t => {
                         const termIdx = terms.findIndex(x => x.id === t.id)
                         const col = BADGE_COLORS[termIdx % BADGE_COLORS.length]
                         return (
-                          <span key={t.id} style={{ fontSize: '10px', fontWeight: 700, padding: '3px 9px', borderRadius: '20px', background: col + '22', color: col, border: `1px solid ${col}55` }}>
+                          <span key={t.id} style={{ fontSize: '11px', fontWeight: 700, padding: '3px 9px', borderRadius: '6px', background: col + '22', color: col, border: `1px solid ${col}55` }}>
                             ■ "{t.text}"
                             {t.caseSensitive && <span style={{ opacity: 0.7 }}> Aa</span>}
                             {t.wholeWord     && <span style={{ opacity: 0.7 }}> W</span>}
@@ -416,57 +547,43 @@ export default function RedactToolPage({
                     </div>
                   )}
 
-                  {/* Page image */}
+                  {/* Page image + drag-to-redact box overlay */}
                   {previewSrc ? (
-                    <img
-                      src={previewSrc}
-                      alt={`page ${activePage} preview`}
-                      style={{ maxWidth: '560px', maxHeight: 'calc(100vh - 230px)', width: '100%', objectFit: 'contain', boxShadow: '0 6px 40px rgba(0,0,0,0.65)', borderRadius: '4px', background: '#fff', display: 'block', margin: '0 auto' }}
-                    />
+                    <div
+                      onPointerDown={onBoxDown}
+                      onPointerMove={onBoxMove}
+                      onPointerUp={onBoxUp}
+                      style={{ position: 'relative', display: 'inline-block', maxWidth: '520px', cursor: 'crosshair', userSelect: 'none', touchAction: 'none' }}
+                    >
+                      <img
+                        ref={imgRef}
+                        src={previewSrc}
+                        alt={`page ${activePage} preview`}
+                        draggable={false}
+                        style={{ maxWidth: '520px', maxHeight: 'calc(100vh - 210px)', width: '100%', objectFit: 'contain', boxShadow: 'var(--shadow-page)', borderRadius: '6px', background: 'var(--paper)', display: 'block', margin: '0 auto' }}
+                      />
+                      {dragBox && (
+                        <div style={{
+                          position: 'absolute', pointerEvents: 'none',
+                          left: `${Math.min(dragBox.x0, dragBox.x1) * 100}%`,
+                          top: `${Math.min(dragBox.y0, dragBox.y1) * 100}%`,
+                          width: `${Math.abs(dragBox.x1 - dragBox.x0) * 100}%`,
+                          height: `${Math.abs(dragBox.y1 - dragBox.y0) * 100}%`,
+                          border: '2px dashed var(--red)', background: 'var(--tint-red)',
+                        }} />
+                      )}
+                    </div>
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: '60px', gap: '10px' }}>
-                      <Loader2 size={22} className="spin" color="#e53935" style={{ opacity: 0.6 }} />
-                      <p style={{ fontSize: '11px', color: 'var(--text3)' }}>Rendering preview…</p>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: '40px', gap: '10px' }}>
+                      <Loader2 size={20} className="spin" color="#e53935" style={{ opacity: 0.6 }} />
+                      <p style={{ fontSize: '12px', color: 'var(--text3)' }}>Rendering preview…</p>
                     </div>
                   )}
-                  <div style={{ height: '65px' }} />
                 </div>
               )}
             </div>
           </div>
         </div>
-      )}
-
-      {/* ── Floating download button ── */}
-      {file && (
-        <button
-          onClick={apply}
-          disabled={!file || status === 'loading' || activeTerms.length === 0}
-          title={activeTerms.length === 0 ? 'Add at least one term to redact' : ''}
-          style={{
-            position: 'fixed', bottom: '20px', right: '20px', zIndex: 9000,
-            display: 'flex', alignItems: 'center', gap: '8px',
-            padding: '11px 22px', borderRadius: '50px', border: 'none',
-            background:
-              status === 'done'        ? 'var(--green)'  :
-              status === 'loading'     ? 'var(--bg3)'    :
-              activeTerms.length === 0 ? '#444'          : '#e53935',
-            color:      status === 'loading' ? 'var(--text2)' : '#fff',
-            fontWeight: 700, fontSize: '13px',
-            cursor:  (activeTerms.length === 0 || status === 'loading') ? 'not-allowed' : 'pointer',
-            boxShadow: activeTerms.length > 0 && status !== 'loading'
-              ? '0 4px 20px rgba(229,57,53,0.45), 0 2px 6px rgba(0,0,0,0.4)'
-              : 'none',
-            opacity: activeTerms.length === 0 ? 0.5 : 1,
-            transition: 'all 0.2s',
-          }}
-        >
-          {status === 'loading'
-            ? <><Loader2 size={13} className="spin" /> Redacting…</>
-            : status === 'done'
-              ? <><CheckCircle size={13} /> Downloaded!</>
-              : <><Download size={13} /> Redact &amp; Download</>}
-        </button>
       )}
     </div>
   )

@@ -164,7 +164,7 @@ function ItemRow({ item, onDownload, onCancel, onRetry, onRemove }) {
           {status === 'done' && (
             <button
               type="button"
-              style={{ ...ghostBtn, color: 'var(--accent)', borderColor: 'var(--accent)' }}
+              style={{ ...ghostBtn, color: 'var(--accent)', borderColor: 'var(--accent)', whiteSpace: 'nowrap' }}
               onClick={() => onDownload(item.id)}
             >
               <Download size={14} /> Download PowerPoint (.pptx)
@@ -482,7 +482,7 @@ export default function PdfToPptxTool({
             >
               <button
                 type="button"
-                style={primaryBtn(running || readyCount === 0)}
+                style={{ ...primaryBtn(running || readyCount === 0), whiteSpace: 'nowrap' }}
                 disabled={running || readyCount === 0}
                 onClick={start}
               >

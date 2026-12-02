@@ -264,9 +264,9 @@ export function ThumbCard({ thumb, color, docN, page, label, ring, dim, overlay,
     </div>
   )
 }
-export function CardBtn({ title, onClick, children, bg = 'rgba(20,20,30,.88)' }) {
+export function CardBtn({ title, onClick, children, bg = 'var(--scrim)' }) {
   return <button title={title} aria-label={title} onClick={e => { e.stopPropagation(); onClick(e) }}
-    style={{ width: 26, height: 26, borderRadius: 7, border: 'none', background: bg, color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{children}</button>
+    style={{ width: 26, height: 26, borderRadius: 7, border: 'none', background: bg, color: 'var(--ink-on-accent)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{children}</button>
 }
 
 // ── floating action bar ──────────────────────────────────────────────────────
@@ -335,8 +335,8 @@ export function ZoomModal({ file, pageNum, rotation = 0, onClose }) {
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
       <button className="icon-btn" aria-label="Close" onClick={onClose} style={{ position: 'absolute', top: 16, right: 16 }}><X size={18} /></button>
-      {img ? <img src={img} alt={`Page ${pageNum}`} onClick={e => e.stopPropagation()} style={{ maxWidth: '100%', maxHeight: '100%', background: '#fff', borderRadius: 3, transform: `rotate(${rotation}deg)` }} />
-           : <Loader2 size={32} className="spin" color="#fff" />}
+      {img ? <img src={img} alt={`Page ${pageNum}`} onClick={e => e.stopPropagation()} style={{ maxWidth: '100%', maxHeight: '100%', background: 'var(--paper)', borderRadius: 3, transform: `rotate(${rotation}deg)` }} />
+           : <Loader2 size={32} className="spin" color="var(--ink-on-accent)" />}
     </div>
   )
 }

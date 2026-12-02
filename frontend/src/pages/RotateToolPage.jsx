@@ -75,7 +75,7 @@ function ZoomModal({ file, pageNum, rotation, onClose }) {
       style={{ position:'fixed', inset:0, zIndex:9999, background:'rgba(0,0,0,.85)', display:'flex', alignItems:'center', justifyContent:'center', padding:24 }}>
       <button className="btn btn-ghost" onClick={onClose} style={{ position:'absolute', top:16, right:16 }}><X size={14}/> Close</button>
       {src
-        ? <img src={src} alt={`Page ${pageNum}`} style={{ maxWidth:'90vw', maxHeight:'90vh', background:'#fff', borderRadius:4, transform:`rotate(${rotation}deg)` }}/>
+        ? <img src={src} alt={`Page ${pageNum}`} style={{ maxWidth:'90vw', maxHeight:'90vh', background:'var(--paper)', borderRadius:4, transform:`rotate(${rotation}deg)` }}/>
         : <Loader2 size={28} color="var(--brand)" className="spin"/>}
     </div>
   )
@@ -91,7 +91,7 @@ const PageCard = React.memo(function PageCard({ pg, num, src, docN, color, h }) 
           style={{ width:W, height:H, borderRadius:10, overflow:'hidden', border:`3px solid ${color}`, background:'var(--bg3)', display:'flex', alignItems:'center', justifyContent:'center', transition:'border-color .15s', cursor:'pointer' }}>
           {pg.thumb
             ? <img src={pg.thumb} alt="" draggable={false}
-                style={{ width:'100%', height:'100%', objectFit:'contain', background:'#fff', transform:`rotate(${pg.rotation}deg)${sideways ? ' scale(.77)' : ''}`, transition:'transform .2s' }}/>
+                style={{ width:'100%', height:'100%', objectFit:'contain', background:'var(--paper)', transform:`rotate(${pg.rotation}deg)${sideways ? ' scale(.77)' : ''}`, transition:'transform .2s' }}/>
             : <div style={{ width:'85%', height:'90%', borderRadius:4, background:'linear-gradient(90deg,var(--bg2) 25%,var(--bg3) 50%,var(--bg2) 75%)', backgroundSize:'200% 100%', animation:'shimmer 1.4s infinite' }}/>}
         </div>
 
@@ -107,7 +107,7 @@ const PageCard = React.memo(function PageCard({ pg, num, src, docN, color, h }) 
 
         {/* Page label and rotation badge */}
         <div style={{ textAlign:'center', marginTop:7, fontSize:11, fontWeight:600, color:'var(--text3)' }}>
-          <div style={{ width:W, boxSizing:'border-box', margin:'0 auto 4px', padding:'3px 6px', borderRadius:6, background:color, color:'#fff', fontSize:11, fontWeight:700, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>
+          <div style={{ width:W, boxSizing:'border-box', margin:'0 auto 4px', padding:'3px 6px', borderRadius:6, background:color, color:'var(--ink-on-accent)', fontSize:11, fontWeight:700, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>
             Doc {docN} · p. {pg.origIdx + 1}
           </div>
           Page {num}
@@ -138,7 +138,7 @@ const PageCard = React.memo(function PageCard({ pg, num, src, docN, color, h }) 
 
 const Act = ({ label, bg, onClick, children }) => (
   <button aria-label={label} title={label} onClick={e => { e.stopPropagation(); onClick() }}
-    style={{ width:28, height:28, borderRadius:7, border:'none', background:bg, color:'#fff', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }}>
+    style={{ width:28, height:28, borderRadius:7, border:'none', background:bg, color:'var(--ink-on-accent)', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }}>
     {children}
   </button>
 )
@@ -375,8 +375,11 @@ export default function RotateToolPage({ onBack }) {
             </div>
 
             <div className="mp-foot">
-              <div style={{ fontSize:12, color:'var(--text2)' }}>
-                {files.length} file{files.length !== 1 && 's'} • {pages.length} pages {rotatedCount > 0 ? `• ${rotatedCount} rotated` : ''} • ~{formatBytes(estSize)}
+              <div style={{ fontSize:12, color:'var(--text2)', display:'flex', gap:10, flexWrap:'wrap' }}>
+                <span>{files.length} file{files.length !== 1 && 's'}</span>
+                <span>{pages.length} pages</span>
+                {rotatedCount > 0 && <span>{rotatedCount} rotated</span>}
+                <span>~{formatBytes(estSize)}</span>
               </div>
 
               {/* If 1 file: direct download rotated PDF */}

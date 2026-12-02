@@ -401,10 +401,10 @@ export default function OCRToolPage({
             onClick={state === 'done' ? (searchablePdfBytes && outputMode === 'searchable' ? downloadSearchablePdf : downloadText) : apply}
             disabled={!file || state === 'loading'}
             style={{
-              padding: '12px', background: state === 'done' ? 'var(--green)' : 'var(--accent)', color: '#fff',
+              padding: '12px', background: state === 'done' ? 'var(--green)' : 'var(--accent)', color: 'var(--ink-on-accent)',
               border: 'none', borderRadius: '10px', cursor: !file ? 'not-allowed' : 'pointer', fontWeight: 700, fontSize: '14px',
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-              boxShadow: state === 'done' ? '0 4px 16px rgba(34,197,94,0.3)' : '0 4px 16px rgba(234,88,12,0.25)',
+              boxShadow: 'var(--shadow-lg)',
               opacity: !file ? 0.5 : 1,
             }}>
             {state === 'loading'
@@ -423,16 +423,16 @@ export default function OCRToolPage({
                 <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg2)', padding: '3px', borderRadius: '8px', border: '1px solid var(--border)', flexWrap: 'wrap' }}>
                   {searchablePdfUrl && (
                     <button onClick={() => setActiveTab('pdf')}
-                      style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '6px', fontSize: '12px', fontWeight: 600, border: 'none', cursor: 'pointer', background: activeTab === 'pdf' ? 'var(--accent)' : 'transparent', color: activeTab === 'pdf' ? '#fff' : 'var(--text2)' }}>
+                      style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '6px', fontSize: '12px', fontWeight: 600, border: 'none', cursor: 'pointer', background: activeTab === 'pdf' ? 'var(--accent)' : 'transparent', color: activeTab === 'pdf' ? 'var(--ink-on-accent)' : 'var(--text2)' }}>
                       <Eye size={13} /> Searchable PDF Preview
                     </button>
                   )}
                   <button onClick={() => setActiveTab('text')}
-                    style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '6px', fontSize: '12px', fontWeight: 600, border: 'none', cursor: 'pointer', background: activeTab === 'text' ? 'var(--accent)' : 'transparent', color: activeTab === 'text' ? '#fff' : 'var(--text2)' }}>
+                    style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '6px', fontSize: '12px', fontWeight: 600, border: 'none', cursor: 'pointer', background: activeTab === 'text' ? 'var(--accent)' : 'transparent', color: activeTab === 'text' ? 'var(--ink-on-accent)' : 'var(--text2)' }}>
                     <FileText size={13} /> Extracted Text View
                   </button>
                   {docConfidence != null && (
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '4px 10px', borderRadius: '20px', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', color: '#10b981', fontSize: '11px', fontWeight: 700, marginLeft: '4px' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '4px 10px', borderRadius: '20px', background: 'var(--tint-green)', border: '1px solid var(--tint-green-border)', color: 'var(--green)', fontSize: '11px', fontWeight: 700, marginLeft: '4px' }}>
                       <CheckCircle size={12} /> {docConfidence}% Confidence
                     </span>
                   )}
@@ -448,7 +448,7 @@ export default function OCRToolPage({
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                   {searchablePdfBytes && (
                     <button onClick={downloadSearchablePdf}
-                      style={{ padding: '7px 16px', borderRadius: '8px', border: 'none', background: 'var(--accent)', color: '#fff', cursor: 'pointer', fontSize: '13px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px', boxShadow: '0 2px 8px rgba(234,88,12,0.25)' }}>
+                      style={{ padding: '7px 16px', borderRadius: '8px', border: 'none', background: 'var(--accent)', color: 'var(--ink-on-accent)', cursor: 'pointer', fontSize: '13px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px', boxShadow: 'var(--shadow)' }}>
                       <Download size={14} /> Searchable PDF
                     </button>
                   )}

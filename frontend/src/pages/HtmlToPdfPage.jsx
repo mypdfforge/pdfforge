@@ -336,7 +336,7 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
             <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
               <button
                 onClick={() => downloadBlob(fileDownloadResult.blob, fileDownloadResult.name)}
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 600, color: '#fff', background: 'var(--accent)', border: 'none', borderRadius: '9px', padding: '10px 20px', cursor: 'pointer' }}
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 600, color: 'var(--ink-on-accent)', background: 'var(--accent)', border: 'none', borderRadius: '9px', padding: '10px 20px', cursor: 'pointer' }}
               >
                 <Download size={14} /> Download Again
               </button>
@@ -584,12 +584,12 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
             {/* Studio Error Message */}
             {studioError && (
               <div style={{
-                background: 'rgba(239,68,68,0.1)',
-                border: '1px solid rgba(239,68,68,0.3)',
+                background: 'var(--tint-red)',
+                border: '1px solid var(--tint-red-border)',
                 borderRadius: '8px',
                 padding: '8px 10px',
                 fontSize: '11px',
-                color: '#ef4444',
+                color: 'var(--red)',
                 display: 'flex',
                 gap: '6px',
               }}>
@@ -607,12 +607,13 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
                   width: '100%',
                   padding: '12px',
                   background: studioSuccess ? 'var(--green)' : studioConverting ? 'var(--bg3)' : 'var(--accent)',
-                  color: studioConverting ? 'var(--text2)' : '#fff',
+                  color: studioConverting ? 'var(--text2)' : 'var(--ink-on-accent)',
                   border: 'none',
                   borderRadius: '9px',
                   cursor: studioConverting || !htmlContent ? 'not-allowed' : 'pointer',
                   fontWeight: 700,
                   fontSize: '13.5px',
+                  whiteSpace: 'nowrap',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -750,14 +751,13 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
                 <div style={{
                   width: `${Math.round(targetWidth * effectiveScale)}px`,
                   height: `${Math.round(870 * effectiveScale)}px`,
-                  boxShadow: '0 12px 48px rgba(0,0,0,0.25)',
+                  boxShadow: 'var(--shadow-page)',
                   borderRadius: '8px',
-                  background: '#fff',
+                  background: 'var(--paper)',
                   overflow: 'hidden',
                   border: '1px solid var(--border)',
                   flexShrink: 0,
                   margin: '0 auto',
-                  transition: 'width 0.15s ease-out, height 0.15s ease-out',
                 }}>
                   <div style={{
                     width: `${targetWidth}px`,
@@ -765,37 +765,21 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
                     transform: `scale(${effectiveScale})`,
                     transformOrigin: 'top left',
                   }}>
-                    {/* Browser Mockup Bar */}
+                    {/* Preview URL Header */}
                     <div style={{
                       height: '30px',
-                      background: '#f1f5f9',
-                      borderBottom: '1px solid #e2e8f0',
+                      background: 'var(--bg3)',
+                      borderBottom: '1px solid var(--border)',
                       display: 'flex',
                       alignItems: 'center',
                       padding: '0 10px',
-                      gap: '5px',
+                      fontSize: '11px',
+                      color: 'var(--text3)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
                     }}>
-                      <div style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#ef4444' }} />
-                      <div style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#f59e0b' }} />
-                      <div style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#10b981' }} />
-                      <div style={{
-                        flex: 1,
-                        background: '#fff',
-                        borderRadius: '4px',
-                        height: '18px',
-                        margin: '0 8px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        padding: '0 8px',
-                        fontSize: '10px',
-                        color: '#64748b',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        border: '1px solid #e2e8f0',
-                      }}>
-                        {loadedUrl}
-                      </div>
+                      {loadedUrl}
                     </div>
 
                     {/* Live Preview Iframe with Declarative srcDoc & Viewport Key for Instant Update */}
@@ -809,7 +793,7 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
                         height: '840px',
                         border: 'none',
                         display: 'block',
-                        background: '#fff',
+                        background: 'var(--paper)',
                       }}
                     />
                   </div>
@@ -921,12 +905,12 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
 
           {fileError && (
             <div style={{
-              background: 'rgba(239,68,68,0.1)',
-              border: '1px solid rgba(239,68,68,0.3)',
+              background: 'var(--tint-red)',
+              border: '1px solid var(--tint-red-border)',
               borderRadius: '8px',
               padding: '8px 12px',
               fontSize: '12px',
-              color: '#ef4444',
+              color: 'var(--red)',
               display: 'flex',
               gap: '6px',
             }}>
@@ -942,7 +926,7 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
               disabled={fileConverting}
               style={{
                 background: 'var(--accent)',
-                color: '#fff',
+                color: 'var(--ink-on-accent)',
                 border: 'none',
                 borderRadius: '9px',
                 padding: '12px',
@@ -953,6 +937,7 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '8px',
+                whiteSpace: 'nowrap',
                 boxShadow: '0 4px 14px rgba(234,88,12,0.25)',
               }}
             >
@@ -1026,7 +1011,7 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
                     type="submit"
                     style={{
                       background: 'var(--accent)',
-                      color: '#fff',
+                      color: 'var(--ink-on-accent)',
                       border: 'none',
                       borderRadius: '9px',
                       padding: '0 18px',
@@ -1036,7 +1021,7 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
                       display: 'flex',
                       alignItems: 'center',
                       gap: '6px',
-                      boxShadow: '0 4px 14px rgba(234,88,12,0.25)',
+                      boxShadow: 'var(--shadow)',
                       whiteSpace: 'nowrap',
                     }}
                   >
@@ -1044,7 +1029,7 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
                   </button>
                 </div>
                 {urlError && (
-                  <span style={{ fontSize: '11px', color: '#ef4444' }}>{urlError}</span>
+                  <span style={{ fontSize: '11px', color: 'var(--red)' }}>{urlError}</span>
                 )}
               </form>
             </div>

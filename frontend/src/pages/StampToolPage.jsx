@@ -111,11 +111,11 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
   }
 
   const preview=previewCache[activePage]
-  const ink = dark ? '#FFFFFF' : 'var(--text)'
+  const ink = 'var(--text)'
 
   return (
     <div style={{ height:'100vh', background:'var(--bg)', display:'flex', flexDirection:'column', overflow:'hidden' }}>
-      <canvas ref={cvRef} style={{ display:'none' }}/>
+      <canvas aria-hidden="true" ref={cvRef} style={{ display:'none' }}/>
       <TopBar onBack={onBack} title="◆ Add Stamp" subtitle="Stamp APPROVED, REJECTED, CONFIDENTIAL and more"
         dark={dark} onToggleTheme={onToggleTheme} onGoHome={onGoHome}
         showCategories={showCategories} activeCategory={activeCategory}
@@ -185,7 +185,7 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
               <p style={{ fontSize:'12px', fontWeight:700, letterSpacing:'.04em', color:ink, margin:0 }}>Custom Image</p>
               {!customImage
                 ? <div {...getImgProps()} style={{ background:'var(--bg4)', border:'1px dashed var(--border)', borderRadius:'6px', padding:'16px', textAlign:'center', cursor:'pointer' }}><input {...getImgInput()}/><ImageIcon size={16} color={ink} style={{ margin:'0 auto 8px', display:'block' }}/><p style={{ fontSize:'12px', color:ink, margin:0 }}>PNG / JPG / SVG</p></div>
-                : <div style={{ display:'flex', alignItems:'center', gap:'8px', background:'var(--bg4)', border:'1px solid var(--brand)', borderRadius:'6px', padding:'8px' }}><img src={customImage} alt="s" style={{ height:'24px', objectFit:'contain', background:'#fff', borderRadius:'4px', padding:'2px' }}/><span style={{ fontSize:'12px', color:ink, flex:1 }}>Custom image</span><button onClick={()=>{setCustomImage(null);setLabel('APPROVED')}} style={{ background:'none', border:'none', color:ink, cursor:'pointer', borderRadius:'6px', padding:'4px' }}>×</button></div>
+                : <div style={{ display:'flex', alignItems:'center', gap:'8px', background:'var(--bg4)', border:'1px solid var(--brand)', borderRadius:'6px', padding:'8px' }}><img src={customImage} alt="s" style={{ height:'24px', objectFit:'contain', background:'var(--paper)', borderRadius:'4px', padding:'2px' }}/><span style={{ fontSize:'12px', color:ink, flex:1 }}>Custom image</span><button onClick={()=>{setCustomImage(null);setLabel('APPROVED')}} style={{ background:'none', border:'none', color:ink, cursor:'pointer', borderRadius:'6px', padding:'4px' }}>×</button></div>
               }
             </div>
 
@@ -207,7 +207,7 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
                 {POS_ROWS.map(row=>row.map(pos=>(
                   <button key={pos} onClick={()=>setPosition(pos)} title={pos}
                     style={{ width:'40px', height:'30px', borderRadius:'6px', background:position===pos?'var(--brand)':'var(--bg3)', border:`1px solid ${position===pos?'var(--brand)':'var(--border)'}`, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }}>
-                    <div style={{ width:'10px', height:'6px', borderRadius:'2px', background:position===pos?'#fff':ink }}/>
+                    <div style={{ width:'10px', height:'6px', borderRadius:'2px', background:position===pos?'var(--ink-on-accent)':ink }}/>
                   </button>
                 )))}
               </div>
@@ -228,7 +228,7 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
 
             {errMsg && <div style={{ display:'flex', gap:'8px', background:'rgba(229,83,75,0.1)', border:'1px solid rgba(229,83,75,0.3)', borderRadius:'6px', padding:'8px 12px', fontSize:'11px', color:'var(--red)' }}><AlertCircle size={12} style={{ flexShrink:0, marginTop:'1px' }}/> {errMsg}</div>}
             <button onClick={apply} disabled={!file||status==='loading'}
-              style={{ width:'100%', height:'42px', flexShrink:0, marginTop:'auto', display:'flex', alignItems:'center', justifyContent:'center', gap:'8px', borderRadius:'6px', border:'none', background:status==='done'?'var(--green)':status==='loading'?'var(--bg3)':'var(--brand)', color:'#fff', fontWeight:700, fontSize:'13px', cursor:'pointer', transition:'all 0.2s', opacity:!file?0.5:1 }}>
+              style={{ width:'100%', height:'42px', flexShrink:0, marginTop:'auto', display:'flex', alignItems:'center', justifyContent:'center', gap:'8px', borderRadius:'6px', border:'none', background:status==='done'?'var(--green)':status==='loading'?'var(--bg3)':'var(--brand)', color:'var(--ink-on-accent)', fontWeight:700, fontSize:'13px', cursor:'pointer', transition:'background 0.2s, opacity 0.2s', opacity:!file?0.5:1, whiteSpace:'nowrap' }}>
               {status==='loading'?<><Loader2 size={14} className="spin"/> Processing {pct}%</>:status==='done'?<><CheckCircle size={14}/> Downloaded!</>:<><Download size={14}/> Download Stamped PDF</>}
             </button>
           </div>
@@ -248,7 +248,7 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
                     <img src={p.img} alt={`p${p.page}`} style={{ width:'100%', display:'block', opacity:sel?1:0.4 }}/>
                   </div>
                   <span style={{ fontSize:'11px', fontWeight:active?700:500, color:active?'var(--brand)':ink, display:'block', textAlign:'center', marginTop:'6px' }}>p.{p.page}</span>
-                  {!sel && <div style={{ position:'absolute', top:'10px', right:'10px', background:'rgba(0,0,0,0.75)', color:'#fff', fontSize:'9px', borderRadius:'4px', padding:'2px 4px' }}>skip</div>}
+                  {!sel && <div style={{ position:'absolute', top:'10px', right:'10px', background:'var(--scrim)', color:'var(--ink-on-accent)', fontSize:'9px', borderRadius:'4px', padding:'2px 4px' }}>skip</div>}
                 </div>
               )
             })}
@@ -283,12 +283,12 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
               ) : (
                 <div style={{ textAlign:'center', width:'100%' }}>
                   <p style={{ fontSize:'12px', color:ink, marginBottom:'12px', fontWeight:500 }}>
-                    Live preview — page {activePage}
+                    Live preview: page {activePage}
                     {!isPageSelected(activePage,pages.length,pagesRange) && <span style={{ marginLeft:'6px' }}>(no stamp on this page)</span>}
                   </p>
                   {preview
                     ? <img src={preview} alt="preview"
-                        style={{ maxWidth:'520px', maxHeight:'calc(100vh - 210px)', width:'100%', objectFit:'contain', boxShadow:'0 6px 40px rgba(0,0,0,0.6)', borderRadius:'6px', background:'#fff', display:'block', margin:'0 auto' }}/>
+                        style={{ maxWidth:'520px', maxHeight:'calc(100vh - 210px)', width:'100%', objectFit:'contain', boxShadow:'var(--shadow-page)', borderRadius:'6px', background:'var(--paper)', display:'block', margin:'0 auto' }}/>
                     : <div style={{ display:'flex', justifyContent:'center', paddingTop:'40px' }}><Loader2 size={20} className="spin" color="var(--brand)" style={{ opacity:0.5 }}/></div>
                   }
                 </div>

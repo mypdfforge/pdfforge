@@ -175,7 +175,8 @@ function PageCard({ pg, index, isHovered, onHover, onDragStart, onDragEnter, onD
           <img
             src={pg.thumb}
             alt={`Page ${index + 1}`}
-            loading="lazy"
+            loading={index === 0 ? 'eager' : 'lazy'}
+            fetchPriority={index === 0 ? 'high' : undefined}
             style={{
               width:      '100%',
               height:     '100%',
@@ -194,15 +195,15 @@ function PageCard({ pg, index, isHovered, onHover, onDragStart, onDragEnter, onD
       {isDeleted && (
         <div style={{
           position: 'absolute', top: 0, left: 0, width: ITEM_W, height: 180, borderRadius: 10,
-          background: '#00000088', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10,
+          background: 'var(--scrim)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10,
         }}>
           <button
             onClick={(e) => { e.stopPropagation(); onUndelete(pg.id) }}
             title="Undo delete"
             style={{
               display: 'flex', alignItems: 'center', gap: 5, padding: '6px 10px', borderRadius: 8,
-              border: '1px solid rgba(255,255,255,0.5)', background: 'rgba(20,20,30,0.9)',
-              color: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 700,
+              border: '1px solid var(--border2)', background: 'var(--bg2)',
+              color: 'var(--text)', cursor: 'pointer', fontSize: 12, fontWeight: 700,
             }}>
             <Undo2 size={14} /> Undo
           </button>
@@ -284,7 +285,7 @@ function ActionBtn({ onClick, title, color, border, icon }) {
         borderRadius:    7,
         border:          border ? `1px solid ${border}` : 'none',
         background:      color,
-        color:           '#fff',
+        color:           'var(--ink-on-accent)',
         cursor:          'pointer',
         display:         'flex',
         alignItems:      'center',
@@ -333,7 +334,7 @@ function AddBlankCard({ onClick }) {
 function BlankPageIcon() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, color: 'var(--text3)' }}>
-      <div style={{ width: 60, height: 80, background: '#fff', borderRadius: 4, border: '1px solid var(--border)' }} />
+      <div style={{ width: 60, height: 80, background: 'var(--paper)', borderRadius: 4, border: '1px solid var(--border)' }} />
       <span style={{ fontSize: 10 }}>Blank Page</span>
     </div>
   )

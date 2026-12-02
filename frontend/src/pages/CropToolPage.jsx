@@ -87,8 +87,8 @@ function CropCanvas({ imgSrc, frac, onCommit }) {
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
       <img ref={im} src={imgSrc} onLoad={onLoad} alt="" style={{ display: 'none' }} />
-      <canvas ref={cv} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
-        style={{ maxWidth: '100%', maxHeight: '100%', touchAction: 'none', background: '#fff', borderRadius: 3 }} />
+      <canvas aria-label="Crop area preview" ref={cv} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+        style={{ maxWidth: '100%', maxHeight: '100%', touchAction: 'none', background: 'var(--paper)', borderRadius: 3 }} />
     </div>
   )
 }
@@ -123,7 +123,9 @@ function CropModal({ files, thumbs, active, setActive, frac, onCommit, onApplyFi
           Doc {fi + 1} · {f.name} · page {active.idx + 1}/{f.count}
         </div>
         <button className="icon-btn" aria-label="Next page" onClick={() => step(1)}><ChevronRight size={16} /></button>
-        <span style={{ fontSize: 11, color: 'var(--text3)' }}>T {pct(frac.t)} · B {pct(frac.b)} · L {pct(frac.l)} · R {pct(frac.r)}</span>
+        <span style={{ fontSize: 11, color: 'var(--text3)', display: 'inline-flex', gap: 8 }}>
+          <span>T {pct(frac.t)}</span><span>B {pct(frac.b)}</span><span>L {pct(frac.l)}</span><span>R {pct(frac.r)}</span>
+        </span>
         <span style={{ flex: 1 }} />
         <button className="btn btn-ghost" onClick={onReset} style={{ height: 32 }}><RotateCcw size={13} /> No crop on this page</button>
         <button className="btn btn-ghost" onClick={onApplyFile} style={{ height: 32 }}>Apply to this file</button>
@@ -131,7 +133,7 @@ function CropModal({ files, thumbs, active, setActive, frac, onCommit, onApplyFi
         <button className="btn btn-ghost" onClick={onClose} style={{ height: 32 }}>Done</button>
       </div>
       <CropCanvas key={`${f.id}:${active.idx}`} imgSrc={hi || t?.img} frac={frac} onCommit={onCommit} />
-      {!hi && <Loader2 size={16} className="spin" color="#fff" style={{ position: 'absolute', right: 20, bottom: 20 }} />}
+      {!hi && <Loader2 size={16} className="spin" color="var(--ink-on-accent)" style={{ position: 'absolute', right: 20, bottom: 20 }} />}
     </div>
   )
 }
@@ -201,7 +203,7 @@ export default function CropToolPage(props) {
       </div>
       <div style={{ fontSize: 11, color: 'var(--text3)', lineHeight: 1.5 }}>
         Click any page to crop it by hand. Page crop beats file crop beats this global crop.
-        {labels.size > 1 && <div style={{ color: 'var(--orange, #f59e0b)', marginTop: 4 }}>Mixed page sizes ({[...labels].join(', ')}). Crops are percentages, so every page is trimmed proportionally.</div>}
+        {labels.size > 1 && <div style={{ color: 'var(--gold)', marginTop: 4 }}>Mixed page sizes ({[...labels].join(', ')}). Crops are percentages, so every page is trimmed proportionally.</div>}
       </div>
     </div>
   )
@@ -234,13 +236,13 @@ export default function CropToolPage(props) {
             <div style={{ ...mask, left: 0, right: 0, bottom: 0, height: `${box.b * 100}%` }} />
             <div style={{ ...mask, left: 0, width: `${box.l * 100}%`, top: `${box.t * 100}%`, bottom: `${box.b * 100}%` }} />
             <div style={{ ...mask, right: 0, width: `${box.r * 100}%`, top: `${box.t * 100}%`, bottom: `${box.b * 100}%` }} />
-            <div style={{ position: 'absolute', left: `${box.l * 100}%`, right: `${box.r * 100}%`, top: `${box.t * 100}%`, bottom: `${box.b * 100}%`, border: '1.5px solid #ea580c' }} />
+            <div style={{ position: 'absolute', left: `${box.l * 100}%`, right: `${box.r * 100}%`, top: `${box.t * 100}%`, bottom: `${box.b * 100}%`, border: '1.5px solid var(--brand)' }} />
           </div>
         </div>
       )
     }
     return (
-      <ThumbCard thumb={thumb} color={color} docN={docN} page={i + 1} overlay={overlay} ring={on ? '#ea580c' : null}
+      <ThumbCard thumb={thumb} color={color} docN={docN} page={i + 1} overlay={overlay} ring={on ? 'var(--brand)' : null}
         label={on ? `✂ ${src === 'page' ? 'this page' : src === 'file' ? 'file crop' : 'all files'}` : 'click to crop'}
         ariaLabel={`Crop document ${docN}, page ${i + 1}`} onClick={() => setActive({ fileId: f.id, idx: i })} />
     )
