@@ -143,7 +143,7 @@ export default function OCRToolPage({
       const pdfjs = getPdfjs()
       const originalPdfBytes = new Uint8Array(await file.arrayBuffer())
       // clone: PDF.js transfers (detaches) the buffer it receives
-      const pdfDoc = await pdfjs.getDocument({ data: originalPdfBytes.slice() }).promise
+      const pdfDoc = await pdfjs.getDocument({ data: originalPdfBytes.slice(), isEvalSupported: false }).promise
       const totalPages = pdfDoc.numPages
 
       const warn = []

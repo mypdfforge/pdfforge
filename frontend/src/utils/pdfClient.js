@@ -200,7 +200,7 @@ const COMPRESS_PRESETS = {
 async function compressPass(bytes, scale, quality, onProgress) {
   const { PDFDocument } = getPdfLib()
   const pdfjs = initPdfjs()
-  const srcDoc = await pdfjs.getDocument({ data: bytes.slice(0) }).promise
+  const srcDoc = await pdfjs.getDocument({ data: bytes.slice(0), isEvalSupported: false }).promise
   const numPages = srcDoc.numPages
   const outDoc = await PDFDocument.create()
 
@@ -358,7 +358,7 @@ async function flattenPages(bytes, pjsDoc, draw, onProgress) {
 
 async function matchAndFlatten(file, terms, paint, onProgress, noMatchMsg, regions = [], paintRegion = null) {
   const bytes = await readFile(file)
-  const pjsDoc = await initPdfjs().getDocument({ data: bytes.slice(0) }).promise
+  const pjsDoc = await initPdfjs().getDocument({ data: bytes.slice(0), isEvalSupported: false }).promise
   try {
     const rects = terms.length ? await findRects(pjsDoc, terms) : Array.from({ length: pjsDoc.numPages }, () => [])
     const regByPage = {}

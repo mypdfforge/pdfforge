@@ -33,7 +33,7 @@ export async function openSession({ bytes, name, restored, makeWorker, onProgres
   try {
     const { pageCount } = await engine.open(bytes)
     if (pageCount > LIMITS.maxPages) throw new Error(`This PDF has ${pageCount} pages. The in-browser editor supports up to ${LIMITS.maxPages} pages.`)
-    task = pdfjs.getDocument({ data: bytes.slice(), verbosity: 0 })
+    task = pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, isEvalSupported: false })
     const pdf = await task.promise
     const m = await Measurer.create(L)
     let doc = restored, notes = []
@@ -88,7 +88,7 @@ export class Session {
           this.cache.set(sig, bytes); if (this.cache.size > 8) this.cache.delete(this.cache.keys().next().value)
         }
         if (cancelled) return
-        tmp = await this.pdfjs.getDocument({ data: bytes.slice(), verbosity: 0 }).promise
+        tmp = await this.pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, isEvalSupported: false }).promise
         page = await tmp.getPage(1)
       }
       if (cancelled) return

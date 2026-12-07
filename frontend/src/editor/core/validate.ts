@@ -7,7 +7,7 @@ const count = (hay: string, needle: string) => { let n = 0, i = 0; while ((i = h
 const strip = (s: string) => s.replace(/\s+/g, '')
 
 export async function validateExport(pdfjs: any, bytes: Uint8Array, doc: DocState, plan: Plan): Promise<Validation> {
-  const pdf = await pdfjs.getDocument({ data: bytes.slice(), verbosity: 0 }).promise
+  const pdf = await pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, isEvalSupported: false }).promise
   try {
     let all = ''
     for (let i = 1; i <= pdf.numPages; i++) {

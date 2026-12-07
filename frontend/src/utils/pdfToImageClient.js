@@ -74,7 +74,7 @@ export async function clientPdfToImages(file, onProgress, scale = 2) {
   const JSZip   = getJSZip()
 
   const buffer  = await file.arrayBuffer()
-  const pdfDoc  = await pdfjs.getDocument({ data: buffer }).promise
+  const pdfDoc  = await pdfjs.getDocument({ data: buffer, isEvalSupported: false }).promise
   const total   = pdfDoc.numPages
   const zip     = new JSZip()
 
@@ -116,7 +116,7 @@ export async function clientPdfToJpg(file, onProgress, scale = 2, quality = 0.9)
   const JSZip   = getJSZip()
 
   const buffer  = await file.arrayBuffer()
-  const pdfDoc  = await pdfjs.getDocument({ data: buffer }).promise
+  const pdfDoc  = await pdfjs.getDocument({ data: buffer, isEvalSupported: false }).promise
   const total   = pdfDoc.numPages
   const zip     = new JSZip()
 
@@ -185,7 +185,7 @@ export async function clientBatchPdfToImages(files, onProgress, scale = 2) {
     onProgress?.({ current: fi, total: totalFiles, label: `Opening ${file.name}…` })
     try {
       const buffer = await file.arrayBuffer()
-      const pdfDoc = await pdfjs.getDocument({ data: buffer }).promise
+      const pdfDoc = await pdfjs.getDocument({ data: buffer, isEvalSupported: false }).promise
       const total  = pdfDoc.numPages
 
       for (let i = 1; i <= total; i++) {
@@ -242,7 +242,7 @@ export async function clientBatchPdfToJpg(files, onProgress, scale = 2, quality 
     onProgress?.({ current: fi, total: totalFiles, label: `Opening ${file.name}…` })
     try {
       const buffer = await file.arrayBuffer()
-      const pdfDoc = await pdfjs.getDocument({ data: buffer }).promise
+      const pdfDoc = await pdfjs.getDocument({ data: buffer, isEvalSupported: false }).promise
       const total  = pdfDoc.numPages
 
       for (let i = 1; i <= total; i++) {

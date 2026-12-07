@@ -407,7 +407,7 @@ export async function runOcrToSearchablePdf(bytes, onProgress) {
     if (p?.msg) onProgress?.(p.msg)
   }, 'default')
 
-  const pdfDoc = await pdfjs.getDocument({ data: bytes.slice(), verbosity: 0 }).promise
+  const pdfDoc = await pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, isEvalSupported: false }).promise
   const total = pdfDoc.numPages
   const pagesResults = []
 
@@ -465,7 +465,7 @@ export async function redactMatchesInPdf(bytes, matches, fillColor = 'black', on
     byPage.get(m.page).push(m.rect)
   }
 
-  const pjsDoc = await pdfjs.getDocument({ data: bytes.slice(0), verbosity: 0 }).promise
+  const pjsDoc = await pdfjs.getDocument({ data: bytes.slice(0), verbosity: 0, isEvalSupported: false }).promise
   const src = await L.PDFDocument.load(bytes)
   const out = await L.PDFDocument.create()
   const n = src.getPageCount()

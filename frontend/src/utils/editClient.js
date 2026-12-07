@@ -425,7 +425,7 @@ async function renderBytes(bytes, scale = 1.3) {
   if (!pdfjs.GlobalWorkerOptions.workerSrc) {
     pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
   }
-  const pdf = await pdfjs.getDocument({ data: bytes }).promise
+  const pdf = await pdfjs.getDocument({ data: bytes, isEvalSupported: false }).promise
   const page = await pdf.getPage(1)
   const vp = page.getViewport({ scale })
   const cv = document.createElement('canvas')

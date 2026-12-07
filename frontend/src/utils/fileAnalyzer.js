@@ -45,7 +45,7 @@ export async function analyzeFile(file) {
           'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
       }
       const buf    = await file.arrayBuffer()
-      const pdfDoc = await pdfjs.getDocument({ data: buf }).promise
+      const pdfDoc = await pdfjs.getDocument({ data: buf, isEvalSupported: false }).promise
       meta.pageCount = pdfDoc.numPages
 
       // Extract text from first 3 pages

@@ -145,7 +145,7 @@ export default function RedactToolPage({
     try {
       const pdfjs    = getPdfjs()
       const arrayBuf = await f.arrayBuffer()
-      const doc      = await pdfjs.getDocument({ data: arrayBuf }).promise
+      const doc      = await pdfjs.getDocument({ data: arrayBuf, isEvalSupported: false }).promise
       pdfDocRef.current = doc
       // Bug 2 fix: trigger preview immediately once doc is ready, not via effect race
       setPreviewReady(r => r + 1)

@@ -135,6 +135,7 @@ export async function getThumbnailsProgressive(file, onPageReady, priority = 5) 
     data:             arrayBuffer,
     disableAutoFetch: false,
     disableStream:    false,
+    isEvalSupported:  false,
   }).promise
 
   const total  = pdfDoc.numPages
@@ -219,7 +220,7 @@ export async function getFullResPage(file, pageNum, scale = 1.5) {
   if (hiResCache.has(key)) return hiResCache.get(key)
   const pdfjs       = getPdfjs()
   const arrayBuffer = await file.arrayBuffer()
-  const pdfDoc      = await pdfjs.getDocument({ data: arrayBuffer }).promise
+  const pdfDoc      = await pdfjs.getDocument({ data: arrayBuffer, isEvalSupported: false }).promise
   const thumb       = await renderPage(pdfDoc, pageNum, scale)
   await pdfDoc.destroy()
   if (hiResCache.size >= MAX_HIRES_PAGES) hiResCache.delete(hiResCache.keys().next().value)
