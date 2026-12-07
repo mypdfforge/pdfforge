@@ -83,7 +83,7 @@ export function buildSrgbIcc() {
 /** Build synchronized PDF/A-2b XMP packet. */
 export function buildPdfA2bXmp({ title, author, subject, creatorTool, producer, isoDate }) {
   return `<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?>
-<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="PDFForge PDF/A-2b Engine">
+<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="PDF Caliber PDF/A-2b Engine">
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
     <rdf:Description rdf:about=""
         xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/"
@@ -649,10 +649,10 @@ export async function convertToPdfA2b(fileOrBytes, { fileName = 'document.pdf', 
   // ── 4. Sync Info dictionary ↔ XMP metadata & attach sRGB OutputIntent ──
   const now = new Date()
   const title = pdfDoc.getTitle() || fileName.replace(/\.pdf$/i, '') || 'Untitled'
-  const author = pdfDoc.getAuthor() || 'PDFForge'
+  const author = pdfDoc.getAuthor() || 'PDF Caliber'
   const subject = pdfDoc.getSubject() || 'PDF/A-2b Archival Document'
-  const creatorTool = 'PDFForge PDF/A-2b Converter'
-  const producer = 'PDFForge (pdf-lib)'
+  const creatorTool = 'PDF Caliber PDF/A-2b Converter'
+  const producer = 'PDF Caliber (pdf-lib)'
 
   pdfDoc.setTitle(title)
   pdfDoc.setAuthor(author)

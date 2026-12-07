@@ -76,7 +76,7 @@ function reducer(state, a) {
 export default function BatchToolPage(props) {
   const { toolId: tool, ...topProps } = props
   const cfg = CFG[tool]
-  const batch = useBatchFiles()
+  const batch = useBatchFiles(props.initialFiles)
   const { files, setErrs } = batch
   const run = useBatchRun(m => setErrs(e => [...e, m]))
   const [st, dispatch] = useReducer(reducer, { sels: {}, undo: null })

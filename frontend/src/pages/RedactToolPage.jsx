@@ -7,6 +7,7 @@ import {
   Lock, FileText
 } from 'lucide-react'
 import TopBar from '../components/TopBar'
+import DropZone from '../components/DropZone'
 import { downloadBlob } from '../utils/api'
 import { getThumbnailsProgressive } from '../utils/thumbCache'
 import { clientRedact } from '../utils/pdfClient'
@@ -286,22 +287,12 @@ export default function RedactToolPage({
 
       {/* ── Drop zone ── */}
       {!file ? (
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px' }}>
-          <div style={{ maxWidth: '460px', width: '100%' }}>
-            <div
-              {...getRootProps()}
-              style={{ background: isDragActive ? 'var(--tint-red)' : 'var(--bg2)', border: `2px dashed ${isDragActive ? 'var(--red)' : 'var(--border)'}`, borderRadius: '16px', padding: '56px 40px', textAlign: 'center', cursor: 'pointer' }}
-            >
-              <input {...getInputProps()} />
-              <div style={{ width: '48px', height: '48px', borderRadius: '14px', background: 'var(--bg3)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px', color: 'var(--brand)' }}>
-                <Lock size={24} />
-              </div>
-              <p style={{ color: 'var(--text)', fontWeight: 600, fontSize: '15px', marginBottom: '7px' }}>Drop your PDF here</p>
-              <p style={{ color: 'var(--text3)', fontSize: '12px' }}>or click to browse</p>
-            </div>
-          </div>
-        </div>
-
+        <DropZone
+          getRootProps={getRootProps}
+          getInputProps={getInputProps}
+          isDragActive={isDragActive}
+          icon={<Lock size={22} />}
+        />
       ) : (
         <div style={{ display: 'flex', flex: 1, overflow: 'hidden', minHeight: 0 }}>
 

@@ -1,8 +1,10 @@
 import {
   Layers, Scissors, FileOutput, RotateCw, Trash2, Copy, Crop, ImagePlus, FileText, Presentation,
   FileSpreadsheet, Globe, FileImage, Archive, Minimize2, Wrench, Droplets, Hash, Stamp, Replace,
-  LayoutGrid, PenLine, ScanText, Languages, Lock, Unlock, EyeOff, Pencil,
+  LayoutGrid, PenLine, ScanText, Languages, Lock, Unlock, EyeOff, Pencil, Eraser,
 } from 'lucide-react'
+
+export const APP_NAME = 'PDF Caliber'
 
 export const CATEGORIES = [
   { id: 'all',      label: 'All tools' },
@@ -48,6 +50,7 @@ export const TOOLS = [
   { id:'protect',      icon:Lock,          label:'Protect PDF',      desc:'Add a password to a PDF.',                        category:'security', runs:'browser' },
   { id:'unlock',       icon:Unlock,        label:'Unlock PDF',       desc:'Remove password protection.',                     category:'security', runs:'browser' },
   { id:'redact',       icon:EyeOff,        label:'Redact text',      desc:'Permanently black out sensitive text.',           category:'security', runs:'browser' },
+  { id:'scrub-metadata', icon:Eraser,      label:'Scrub metadata',   desc:'Remove author, dates, and hidden XMP metadata.',  category:'security', runs:'browser' },
 ]
 
 export const toolById = (id) => TOOLS.find(t => t.id === id)

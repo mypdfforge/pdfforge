@@ -24,7 +24,7 @@ export function mergedName(tool, files) {
   const b = baseName(files[0]?.name), s = SUFFIX[tool]
   return files.length > 1 ? `${b}_+${files.length - 1}_${s}_merged.pdf` : `${b}_${s}.pdf`
 }
-export const zipNameFor = (tool, n) => `PDFForge_${tool}_${n}file${n === 1 ? '' : 's'}.zip`
+export const zipNameFor = (tool, n) => `PDFCaliber_${tool}_${n}file${n === 1 ? '' : 's'}.zip`
 
 /** Is this a phone-like device? (used for the "direct download list" fallback) */
 export const isCoarse = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches

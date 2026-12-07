@@ -23,7 +23,7 @@ import {
 import { analyzeFile, analyzeMultipleFiles } from '../utils/fileAnalyzer'
 import { toolById } from '../utils/tools'
 
-export default function SmartUpload({ onSelectTool, onFilesReady }) {
+export default function SmartUpload({ onSelectTool, onFilesReady, brutalist = false }) {
   const [dragging,    setDragging]    = useState(false)
   const [analyzing,   setAnalyzing]   = useState(false)
   const [suggestions, setSuggestions] = useState([])
@@ -125,8 +125,17 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
   const totalSizeMB = (files.reduce((acc, f) => acc + f.size, 0) / (1024 * 1024)).toFixed(2)
 
   return (
-    <div style={{ width: '100%', position: 'relative' }}>
+    <div style={{ width: '100%', position: 'relative' }} aria-live="polite">
       <div
+        role={files.length === 0 ? 'button' : undefined}
+        tabIndex={files.length === 0 ? 0 : undefined}
+        aria-label={files.length === 0 ? 'Drop your PDF here, or press Enter to browse' : undefined}
+        onKeyDown={e => {
+          if (files.length === 0 && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault()
+            inputRef.current?.click()
+          }
+        }}
         onDragEnter={e => { e.preventDefault(); setDragging(true) }}
         onDragOver={e  => { e.preventDefault(); setDragging(true) }}
         onDragLeave={e => { e.preventDefault(); setDragging(false) }}
@@ -135,17 +144,25 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
           if (files.length === 0) inputRef.current?.click()
         }}
         style={{
-          border: dragging
-            ? '2px dashed var(--brand)'
-            : files.length > 0
-              ? '1px solid var(--border2)'
-              : '1px dashed var(--border2)',
-          borderRadius: 'var(--radius-lg)',
+          border: brutalist
+            ? dragging
+              ? '3px dashed var(--or)'
+              : '3px solid var(--line)'
+            : dragging
+              ? '2px dashed var(--brand)'
+              : files.length > 0
+                ? '1px solid var(--border2)'
+                : '1px dashed var(--border2)',
+          borderRadius: brutalist ? 0 : 'var(--radius-lg)',
           padding: files.length > 0 ? '24px' : '18px 20px',
           textAlign: 'left',
           cursor: files.length === 0 ? 'pointer' : 'default',
-          background: dragging ? 'var(--bg3)' : 'var(--bg2)',
-          boxShadow: dragging ? 'var(--shadow-lg)' : 'var(--shadow)',
+          background: brutalist
+            ? (dragging ? 'var(--bg)' : 'var(--card)')
+            : (dragging ? 'var(--bg3)' : 'var(--bg2)'),
+          boxShadow: brutalist
+            ? (dragging ? '6px 6px 0 var(--or)' : '6px 6px 0 var(--line)')
+            : (dragging ? 'var(--shadow-lg)' : 'var(--shadow)'),
           transition: 'border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease',
           position: 'relative',
           overflow: 'hidden',
@@ -282,9 +299,9 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     padding: '10px 12px',
-                    background: 'var(--bg3)',
-                    border: '1px solid var(--border)',
-                    borderRadius: '10px',
+                    background: brutalist ? 'var(--bg)' : 'var(--bg3)',
+                    border: brutalist ? '2px solid var(--line)' : '1px solid var(--border)',
+                    borderRadius: brutalist ? 0 : '10px',
                     gap: '10px',
                     transition: 'border-color 0.15s ease',
                   }}
@@ -293,22 +310,24 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
                     <div style={{
                       width: '28px',
                       height: '28px',
-                      borderRadius: '6px',
-                      background: 'var(--bg2)',
-                      border: '1px solid var(--border)',
+                      borderRadius: brutalist ? 0 : '6px',
+                      background: brutalist ? 'var(--card)' : 'var(--bg2)',
+                      border: brutalist ? '2px solid var(--line)' : '1px solid var(--border)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      color: 'var(--brand)',
+                      color: brutalist ? 'var(--or)' : 'var(--brand)',
                       flexShrink: 0
                     }}>
                       <FileText size={14} />
                     </div>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      <p style={{
+                      <p
+                        title={file.name}
+                        style={{
                         margin: 0,
                         fontSize: '13px',
-                        fontWeight: 500,
+                        fontWeight: brutalist ? 700 : 500,
                         color: 'var(--text)',
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
@@ -408,7 +427,21 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
                 </p>
               </div>
             </div>
-            <span className="btn btn-primary" style={{ pointerEvents: 'none', flexShrink: 0 }}>
+            <span
+              className="btn btn-primary"
+              style={brutalist ? {
+                pointerEvents: 'none',
+                flexShrink: 0,
+                background: 'var(--ink)',
+                color: 'var(--bg)',
+                border: '2.5px solid var(--line)',
+                borderRadius: 0,
+                boxShadow: '3px 3px 0 var(--or)',
+                fontWeight: 800,
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+              } : { pointerEvents: 'none', flexShrink: 0 }}
+            >
               Choose PDF
             </span>
           </div>
@@ -418,8 +451,20 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
       {/* ── Recommended Suggestions Bar ── */}
       {suggestions.length > 0 && !analyzing && (
         <div style={{ marginTop: '24px' }} className="fade-up">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
-            <span style={{
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '14px', flexWrap: 'wrap' }}>
+            <span style={brutalist ? {
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              fontSize: '13px',
+              fontWeight: 800,
+              color: '#141414',
+              background: 'var(--or)',
+              border: '2.5px solid var(--line)',
+              padding: '4px 12px',
+              textTransform: 'uppercase',
+              letterSpacing: '0.03em',
+            } : {
               display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
@@ -433,7 +478,20 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
             }}>
               <Sparkles size={12} /> Instant Recommended Actions
             </span>
-            <div style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
+            {brutalist ? (
+              <a
+                href="#lp-tools"
+                onClick={e => {
+                  e.preventDefault()
+                  document.getElementById('lp-tools')?.scrollIntoView({ behavior: 'smooth' })
+                }}
+                style={{ fontSize: '13px', fontWeight: 800, textDecoration: 'underline', textUnderlineOffset: '3px' }}
+              >
+                View all tools →
+              </a>
+            ) : (
+              <div style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
+            )}
           </div>
 
           <div style={{
@@ -445,6 +503,7 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
               <SuggestionCard
                 key={sug.id + i}
                 sug={sug}
+                brutalist={brutalist}
                 onClick={() => handleSuggestion(sug)}
               />
             ))}
@@ -455,7 +514,7 @@ export default function SmartUpload({ onSelectTool, onFilesReady }) {
   )
 }
 
-function SuggestionCard({ sug, onClick }) {
+function SuggestionCard({ sug, onClick, brutalist = false }) {
   const [hover, setHover] = useState(false)
   const tool = toolById(sug.id)
   const IconComponent = tool?.icon || Sparkles
@@ -467,14 +526,20 @@ function SuggestionCard({ sug, onClick }) {
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       style={{
-        background: hover ? 'var(--bg3)' : 'var(--bg2)',
-        border: `1px solid ${hover ? 'var(--border2)' : 'var(--border)'}`,
-        borderRadius: 'var(--radius-lg)',
+        background: brutalist ? 'var(--card)' : (hover ? 'var(--bg3)' : 'var(--bg2)'),
+        border: brutalist
+          ? '2.5px solid var(--line)'
+          : `1px solid ${hover ? 'var(--border2)' : 'var(--border)'}`,
+        borderRadius: brutalist ? 0 : 'var(--radius-lg)',
         padding: '16px',
         cursor: 'pointer',
         transition: 'border-color 0.15s ease, background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease',
-        transform: hover ? 'translateY(-2px)' : 'none',
-        boxShadow: hover ? 'var(--shadow-lg)' : 'var(--shadow)',
+        transform: brutalist
+          ? (hover ? 'translate(2px, 2px)' : 'none')
+          : (hover ? 'translateY(-2px)' : 'none'),
+        boxShadow: brutalist
+          ? (hover ? '2px 2px 0 var(--or)' : '4px 4px 0 var(--line)')
+          : (hover ? 'var(--shadow-lg)' : 'var(--shadow)'),
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
@@ -484,10 +549,10 @@ function SuggestionCard({ sug, onClick }) {
     >
       <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
-          <span className="tool-icon" style={{ width: '30px', height: '30px', borderRadius: '7px' }}>
+          <span className="tool-icon" style={{ width: '30px', height: '30px', borderRadius: brutalist ? 0 : '7px' }}>
             <IconComponent size={15} />
           </span>
-          <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text)' }}>
+          <span style={{ fontSize: '13px', fontWeight: brutalist ? 800 : 600, color: 'var(--text)' }}>
             {sug.title}
           </span>
         </div>
@@ -504,7 +569,18 @@ function SuggestionCard({ sug, onClick }) {
         ) : (
           <span />
         )}
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px', fontWeight: 600, color: 'var(--brand)' }}>
+        <span style={brutalist ? {
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '4px',
+          fontSize: '11px',
+          fontWeight: 800,
+          background: 'var(--or)',
+          color: '#141414',
+          border: '2px solid var(--line)',
+          padding: '3px 9px',
+          textTransform: 'uppercase',
+        } : { display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px', fontWeight: 600, color: 'var(--brand)' }}>
           Launch <ArrowRight size={11} />
         </span>
       </div>

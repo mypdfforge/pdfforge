@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react'
 import { useDropzone } from 'react-dropzone'
 import TopBar from '../components/TopBar'
+import DropZone from '../components/DropZone'
 import { Upload, Loader2, CheckCircle, AlertCircle, FileText, Search, X, Download, Copy, Eye } from 'lucide-react'
 import { downloadBlob } from '../utils/api'
 import {
@@ -81,7 +82,7 @@ const OptionButton = ({ active, onClick, icon, label, desc }) => (
 const ghostBtn = { padding: '7px 14px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg2)', color: 'var(--text2)', cursor: 'pointer', fontSize: '12px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }
 
 export default function OCRToolPage({
-  onBack, dark, onToggleTheme, onGoHome,
+  onBack, initialFiles, dark, onToggleTheme, onGoHome,
   showCategories, activeCategory, onCategoryChange, search, onSearch,
 }) {
   const [file, setFile] = useState(null)
@@ -121,6 +122,13 @@ export default function OCRToolPage({
 
   const onDrop = useCallback(a => { clearResults(); setFile(a[0]) }, [clearResults])
   const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, accept: { 'application/pdf': ['.pdf'] }, maxFiles: 1 })
+  const seededRef = useRef(false)
+  useEffect(() => {
+    if (!seededRef.current && initialFiles?.length) {
+      seededRef.current = true
+      onDrop(initialFiles)
+    }
+  }, [initialFiles, onDrop])
 
   const baseName = () => (file ? file.name.replace(/\.pdf$/i, '') : 'ocr')
 
@@ -325,6 +333,15 @@ export default function OCRToolPage({
         showCategories={showCategories} activeCategory={activeCategory}
         onCategoryChange={onCategoryChange} search={search} onSearch={onSearch} />
 
+      {!file ? (
+        <DropZone
+          getRootProps={getRootProps}
+          getInputProps={getInputProps}
+          isDragActive={isDragActive}
+          icon={<Search size={22} aria-hidden="true" />}
+          subtitle="or click to browse — OCR runs in your browser"
+        />
+      ) : (
       <div style={{ display: 'flex', flex: 1, height: 'calc(100vh - 52px)', overflow: 'hidden' }}>
 
         {/* ── Sidebar ── */}
@@ -479,6 +496,7 @@ export default function OCRToolPage({
           )}
         </div>
       </div>
+      )}
     </div>
   )
 }

@@ -15,7 +15,7 @@ import { NodeType, extractTablesFromAst } from './documentAst.js';
  */
 export function buildWorkbookFromAst(ast, ExcelJS, options = {}) {
   const wb = new ExcelJS.Workbook();
-  wb.creator = ast.creator || 'PDFForge Universal WASM Engine';
+  wb.creator = ast.creator || 'PDF Caliber Universal WASM Engine';
   wb.created = new Date();
 
   const tables = extractTablesFromAst(ast);

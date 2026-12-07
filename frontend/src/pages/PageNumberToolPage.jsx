@@ -1,6 +1,7 @@
-import React, { useState, useCallback } from 'react'
+import React, { useState, useCallback, useEffect, useRef } from 'react'
 import { useDropzone } from 'react-dropzone'
 import TopBar from '../components/TopBar'
+import DropZone from '../components/DropZone'
 import {
   Loader2, CheckCircle, AlertCircle,
   Bold, Italic, ChevronDown, Hash,
@@ -156,7 +157,7 @@ function isPageSelected(n, total, range) {
 
 /* ── Main component ───────────────────────────────────────────────────── */
 export default function PageNumberToolPage({
-  onBack, dark, onToggleTheme, onGoHome,
+  onBack, initialFiles, dark, onToggleTheme, onGoHome,
   showCategories, activeCategory, onCategoryChange, search, onSearch,
 }) {
   const [file,       setFile]       = useState(null)
@@ -199,6 +200,13 @@ export default function PageNumberToolPage({
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop, accept: { 'application/pdf': ['.pdf'] }, maxFiles: 1,
   })
+  const seededRef = useRef(false)
+  useEffect(() => {
+    if (!seededRef.current && initialFiles?.length) {
+      seededRef.current = true
+      onDrop(initialFiles)
+    }
+  }, [initialFiles, onDrop])
 
   const activeThumb = pages.find(p => p.page === activePage)
   const [hiResImg, setHiResImg] = useState(null)
@@ -249,16 +257,12 @@ export default function PageNumberToolPage({
       />
 
       {!file ? (
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px' }}>
-          <div style={{ maxWidth: '460px', width: '100%' }}>
-            <div {...getRootProps()} style={{ background: isDragActive ? 'rgba(249,115,22,0.08)' : 'var(--bg2)', border: `2px dashed ${isDragActive ? 'var(--brand)' : 'var(--border)'}`, borderRadius: '16px', padding: '56px 40px', textAlign: 'center', cursor: 'pointer' }}>
-              <input {...getInputProps()} />
-              <div style={{ fontSize: '38px', marginBottom: '14px', opacity: 0.5 }}>#</div>
-              <p style={{ color: ink, fontWeight: 600, fontSize: '15px', marginBottom: '7px' }}>Drop your PDF here</p>
-              <p style={{ color: ink, fontSize: '12px', opacity: 0.85 }}>or click to browse</p>
-            </div>
-          </div>
-        </div>
+        <DropZone
+          getRootProps={getRootProps}
+          getInputProps={getInputProps}
+          isDragActive={isDragActive}
+          icon={<span style={{ fontSize: '20px', fontWeight: 700 }}>#</span>}
+        />
       ) : (
         /* ── 3-panel layout: settings | thumbnail strip | large preview ── */
         <div style={{ display: 'flex', flex: 1, overflow: 'hidden', minHeight: 0 }}>

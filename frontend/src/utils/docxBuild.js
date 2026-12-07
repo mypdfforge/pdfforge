@@ -484,7 +484,7 @@ async function packDocument(sections, title, numberingConfig) {
     paragraph: { spacing: { before: 200, after: 120 }, keepNext: true },
   })
   const doc = new Document({
-    creator: 'PDFForge', title: U.cleanText(title),
+    creator: 'PDF Caliber', title: U.cleanText(title),
     styles: { paragraphStyles: [headingStyle(1, 36), headingStyle(2, 28)] },
     numbering: numberingConfig?.length ? { config: numberingConfig } : undefined,
     sections,

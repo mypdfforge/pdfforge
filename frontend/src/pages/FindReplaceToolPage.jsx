@@ -5,6 +5,7 @@ import {
   ZoomIn, ZoomOut, FileText, X, AlertTriangle, Loader2, ShieldAlert, SkipForward
 } from 'lucide-react'
 import TopBar from '../components/TopBar'
+import DropZone from '../components/DropZone'
 import { downloadBlob } from '../utils/api'
 import { openSession, friendlyError } from '../editor/session'
 import {
@@ -350,30 +351,14 @@ export default function FindReplaceToolPage({
       )}
 
       {!doc && !loading ? (
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px' }}>
-          <div style={{ maxWidth: '460px', width: '100%' }}>
-            <div
-              {...getRootProps()}
-              style={{
-                background: isDragActive ? 'rgba(70,79,235,0.08)' : 'var(--bg2)',
-                border: `2px dashed ${isDragActive ? 'var(--brand)' : 'var(--border)'}`,
-                borderRadius: '16px', padding: '56px 40px', textAlign: 'center', cursor: 'pointer',
-              }}
-            >
-              <input {...getInputProps()} />
-              <div style={{
-                width: '48px', height: '48px', borderRadius: '14px', background: 'var(--bg3)',
-                border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                margin: '0 auto 14px', color: 'var(--brand)',
-              }}>
-                <Replace size={24} />
-              </div>
-              <p style={{ color: 'var(--text)', fontWeight: 600, fontSize: '15px', marginBottom: '7px' }}>Drop your PDF here</p>
-              <p style={{ color: 'var(--text3)', fontSize: '12px' }}>or click to browse, 100% client-side</p>
-            </div>
-            {errMsg && <p style={{ color: 'var(--red)', fontSize: '12px', marginTop: '12px', textAlign: 'center' }}>{errMsg}</p>}
-          </div>
-        </div>
+        <DropZone
+          getRootProps={getRootProps}
+          getInputProps={getInputProps}
+          isDragActive={isDragActive}
+          icon={<Replace size={22} />}
+          subtitle="or click to browse, 100% client-side"
+          errors={errMsg}
+        />
       ) : (
         <div style={{ display: 'flex', flex: 1, overflow: 'hidden', minHeight: 0, position: 'relative' }}>
           {loading && (

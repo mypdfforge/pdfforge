@@ -1,4 +1,4 @@
-import tempfile, shutil, hashlib, time, re, json, os
+import tempfile, shutil, secrets, time, re, json, os
 from pathlib import Path
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from fastapi.responses import FileResponse
@@ -14,9 +14,22 @@ router = APIRouter()
 
 SESSIONS_DIR = Path(tempfile.gettempdir()) / "pdfforge_sessions"
 SESSIONS_DIR.mkdir(exist_ok=True)
+SESSION_TTL_SECONDS = 3600
 
 def _session_dir(sid: str) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{12,32}", sid):
+        raise HTTPException(400, "Invalid session ID.")
     return SESSIONS_DIR / sid
+
+def _cleanup_expired_sessions():
+    cutoff = time.time() - SESSION_TTL_SECONDS
+    for d in SESSIONS_DIR.iterdir():
+        if d.is_dir():
+            try:
+                if d.stat().st_mtime < cutoff:
+                    shutil.rmtree(d, ignore_errors=True)
+            except OSError:
+                pass
 
 def _save_session(sid: str, meta: dict):
     d = _session_dir(sid)
@@ -154,7 +167,8 @@ async def upload(file: UploadFile = File(...)):
     if not file.filename.lower().endswith(".pdf"):
         raise HTTPException(400, "Only PDF files accepted.")
 
-    sid      = hashlib.md5(f"{file.filename}{time.time()}".encode()).hexdigest()[:12]
+    _cleanup_expired_sessions()
+    sid      = secrets.token_hex(16)
     sess_dir = _session_dir(sid)
     sess_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = str(sess_dir / "original.pdf")

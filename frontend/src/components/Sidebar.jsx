@@ -6,19 +6,19 @@ export default function Sidebar({ current, collapsed, onToggle, onNavigate, onSe
   const Item = ({ icon: Icon, label, onClick, active, tool }) => (
     <button className={`sb-item${tool ? ' sb-tool' : ''}`} title={collapsed ? label : undefined} aria-label={label}
       aria-current={active ? 'page' : undefined} onClick={onClick}>
-      <Icon size={16}/><span className="sb-label">{label}</span>
+      <Icon size={20}/><span className="sb-label">{label}</span>
     </button>
   )
   return (
     <aside className="sidebar" aria-label="Main navigation">
       <div className="sb-head">
         <div className="logo" aria-hidden>P</div>
-        <span className="sb-label" style={{ fontWeight:700, fontSize:15, flex:1 }}>PDFForge</span>
+        <span className="sb-label" style={{ fontWeight:700, fontSize:15, flex:1 }}>PDF Caliber</span>
         <button className="icon-btn hide-sm" onClick={onToggle} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
-          {collapsed ? <PanelLeft size={15}/> : <PanelLeftClose size={15}/>}
+          {collapsed ? <PanelLeft size={18}/> : <PanelLeftClose size={18}/>}
         </button>
         <button className="icon-btn show-sm" onClick={onClose || onToggle} aria-label="Close sidebar">
-          <X size={15}/>
+          <X size={18}/>
         </button>
       </div>
       <nav className="sb-nav">

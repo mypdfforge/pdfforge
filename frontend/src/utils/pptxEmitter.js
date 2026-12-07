@@ -26,8 +26,8 @@ function toSlideCoords(x, y, w, h, pageHeight) {
  */
 export function buildPptxFromAst(ast, PptxConstructor = PptxGenJS) {
   const pptx = new PptxConstructor();
-  pptx.title = ast.title || 'PDFForge Presentation';
-  pptx.author = ast.author || 'PDFForge Universal WASM Engine';
+  pptx.title = ast.title || 'PDF Caliber Presentation';
+  pptx.author = ast.author || 'PDF Caliber Universal WASM Engine';
 
   for (const page of ast.pages) {
     const pageWidth = page.width || 595.28;

@@ -191,65 +191,73 @@ export async function clientDuplicatePage(file, pageNum) {
  * Note: for heavy compression (image downsampling), server is still better.
  * @param {File} file - source PDF
  */
-export async function clientCompress(file, onProgress) {
+const COMPRESS_PRESETS = {
+  'high-quality': { scale: 1.5, quality: 0.82 },
+  balanced:       { scale: 1.2, quality: 0.75 },
+  extreme:        { scale: 0.9, quality: 0.55 },
+}
+
+async function compressPass(bytes, scale, quality, onProgress) {
   const { PDFDocument } = getPdfLib()
-
-  // ── Step 1: load with PDF.js to get page count & dimensions ──────────
-  const pdfjs = window.pdfjsLib
-  if (!pdfjs) throw new Error('pdf.js not loaded')
-  if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-    pdfjs.GlobalWorkerOptions.workerSrc =
-      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
-  }
-
-  const bytes     = await readFile(file)
-  const srcDoc    = await pdfjs.getDocument({ data: bytes }).promise
-  const numPages  = srcDoc.numPages
-
-  // ── Step 2: build a new PDF, one page at a time ───────────────────────
+  const pdfjs = initPdfjs()
+  const srcDoc = await pdfjs.getDocument({ data: bytes.slice(0) }).promise
+  const numPages = srcDoc.numPages
   const outDoc = await PDFDocument.create()
-
-  // Quality settings — tuned for maximum compression while staying readable
-  const SCALE   = 1.2    // render at 1.2x → ~86 dpi. Sharp enough for reading, smaller than 1.5x
-  const QUALITY = 0.75   // JPEG quality — 0.75 gives ~40-60% reduction vs 0.82
 
   for (let pageNum = 1; pageNum <= numPages; pageNum++) {
     if (onProgress) onProgress({ stage: 'compressing', done: pageNum, total: numPages })
-
-    const page     = await srcDoc.getPage(pageNum)
-    const viewport = page.getViewport({ scale: SCALE })
-
-    // Render to an offscreen canvas
-    const canvas    = document.createElement('canvas')
-    canvas.width    = Math.floor(viewport.width)
-    canvas.height   = Math.floor(viewport.height)
-    const ctx       = canvas.getContext('2d')
-
-    await page.render({ canvasContext: ctx, viewport }).promise
+    const page = await srcDoc.getPage(pageNum)
+    const viewport = page.getViewport({ scale })
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.floor(viewport.width)
+    canvas.height = Math.floor(viewport.height)
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise
+    const origViewport = page.getViewport({ scale: 1.0 })
     page.cleanup()
 
-    // Convert canvas → JPEG blob
-    const jpegDataUrl = canvas.toDataURL('image/jpeg', QUALITY)
-    const jpegBase64  = jpegDataUrl.split(',')[1]
-    const jpegBytes   = Uint8Array.from(atob(jpegBase64), c => c.charCodeAt(0))
-
-    // Embed JPEG into the output PDF at the original page dimensions (in pts)
-    const origViewport = page.getViewport({ scale: 1.0 })
-    const jpgImage     = await outDoc.embedJpg(jpegBytes)
-    const newPage      = outDoc.addPage([origViewport.width, origViewport.height])
-    newPage.drawImage(jpgImage, {
-      x: 0, y: 0,
-      width:  origViewport.width,
-      height: origViewport.height,
-    })
+    const jpegDataUrl = canvas.toDataURL('image/jpeg', quality)
+    const jpegBase64 = jpegDataUrl.split(',')[1]
+    const jpegBytes = Uint8Array.from(atob(jpegBase64), c => c.charCodeAt(0))
+    const jpgImage = await outDoc.embedJpg(jpegBytes)
+    const newPage = outDoc.addPage([origViewport.width, origViewport.height])
+    newPage.drawImage(jpgImage, { x: 0, y: 0, width: origViewport.width, height: origViewport.height })
   }
 
   srcDoc.destroy()
-
-  // ── Step 3: save with object streams for extra structure compression ──
   const compressed = await outDoc.save({ useObjectStreams: true, addDefaultPage: false })
-  const blob = new Blob([compressed], { type: 'application/pdf' })
-  return { data: blob }
+  return new Blob([compressed], { type: 'application/pdf' })
+}
+
+/**
+ * Compress — renders pages as compressed JPEG with preset or target-MB loop.
+ * Returns the original file unchanged if compression would make it larger.
+ * @param {File} file - source PDF
+ * @param {Function} onProgress
+ * @param {Object} options - { preset?: 'balanced'|'high-quality'|'extreme', targetMB?: number }
+ */
+export async function clientCompress(file, onProgress, options = {}) {
+  const bytes = await readFile(file)
+  const targetBytes = options?.targetMB > 0 ? options.targetMB * 1024 * 1024 : 0
+  const steps = targetBytes
+    ? [
+        { scale: 1.2, quality: 0.75 },
+        { scale: 0.95, quality: 0.60 },
+        { scale: 0.75, quality: 0.45 },
+      ]
+    : [COMPRESS_PRESETS[options?.preset] || COMPRESS_PRESETS.balanced]
+
+  let best = null
+  for (const step of steps) {
+    const blob = await compressPass(bytes, step.scale, step.quality, onProgress)
+    if (!best || blob.size < best.size) best = blob
+    if (!targetBytes || blob.size <= targetBytes) break
+  }
+
+  // Never ship a "compressed" file that is larger than or equal to the input
+  if (best.size >= bytes.byteLength) {
+    return { data: new Blob([bytes], { type: 'application/pdf' }) }
+  }
+  return { data: best }
 }
 
 /* ---- text search + page flattening, shared by Redact and Find & Replace ---- */
@@ -348,13 +356,27 @@ async function flattenPages(bytes, pjsDoc, draw, onProgress) {
   return new Blob([await out.save({ useObjectStreams: true })], { type: 'application/pdf' })
 }
 
-async function matchAndFlatten(file, terms, paint, onProgress, noMatchMsg) {
+async function matchAndFlatten(file, terms, paint, onProgress, noMatchMsg, regions = [], paintRegion = null) {
   const bytes = await readFile(file)
   const pjsDoc = await initPdfjs().getDocument({ data: bytes.slice(0) }).promise
   try {
-    const rects = await findRects(pjsDoc, terms)
+    const rects = terms.length ? await findRects(pjsDoc, terms) : Array.from({ length: pjsDoc.numPages }, () => [])
+    const regByPage = {}
+    for (const reg of regions) {
+      const idx = (reg.page || 1) - 1
+      if (idx >= 0 && idx < pjsDoc.numPages) (regByPage[idx] ||= []).push(reg)
+    }
     const draw = {}
-    rects.forEach((rs, i) => { if (rs.length) draw[i] = (ctx, vp) => rs.forEach(r => paint(ctx, vp, r)) })
+    for (let i = 0; i < pjsDoc.numPages; i++) {
+      const rs = rects[i] || []
+      const regs = regByPage[i] || []
+      if (rs.length || regs.length) {
+        draw[i] = (ctx, vp) => {
+          rs.forEach(r => paint(ctx, vp, r))
+          if (paintRegion) regs.forEach(reg => paintRegion(ctx, vp, reg))
+        }
+      }
+    }
     if (!Object.keys(draw).length) throw new Error(noMatchMsg)
     return { data: await flattenPages(bytes, pjsDoc, draw, onProgress) }
   } finally {
@@ -363,18 +385,28 @@ async function matchAndFlatten(file, terms, paint, onProgress, noMatchMsg) {
 }
 
 /**
- * Redact -- covers every match and flattens those pages to images, so the
- * covered text is removed from the file (not just hidden under a box).
- * Pages without a match stay untouched.
+ * Redact -- covers every match and drawn region, flattening those pages to images so
+ * covered text/graphics are permanently removed (not just hidden under a box).
+ * Pages without a match or region stay untouched.
  * @param {Array}  terms     - [{ text, caseSensitive, wholeWord }, ...]
  * @param {string} fillColor - 'black' | 'white' | 'grey'
+ * @param {Function} onProgress
+ * @param {Array}  regions   - [{ page, xNorm, yNorm, wNorm, hNorm }, ...]
  */
-export async function clientRedact(file, terms, fillColor = 'black', onProgress) {
-  const active = terms.filter(t => t.text && t.text.trim())
-  if (!active.length) throw new Error('No terms provided')
+export async function clientRedact(file, terms = [], fillColor = 'black', onProgress, regions = []) {
+  const active = (terms || []).filter(t => t.text && t.text.trim())
+  const activeRegions = (regions || []).filter(r => r && r.wNorm > 0.002 && r.hNorm > 0.002)
+  if (!active.length && !activeRegions.length) throw new Error('No terms or regions provided')
   const fill = { black: '#000000', white: '#ffffff', grey: '#808080' }[fillColor] || '#000000'
-  return matchAndFlatten(file, active, (ctx, vp, r) => fillRect(ctx, vp, r, fill), onProgress,
-    'No matches found, so nothing was redacted. (Scanned pages have no text to match.)')
+  const paintRegion = (ctx, vp, reg) => {
+    ctx.fillStyle = fill
+    ctx.fillRect(reg.xNorm * vp.width, reg.yNorm * vp.height, reg.wNorm * vp.width, reg.hNorm * vp.height)
+  }
+  return matchAndFlatten(
+    file, active, (ctx, vp, r) => fillRect(ctx, vp, r, fill), onProgress,
+    'No matches found, so nothing was redacted. (Scanned pages have no text to match.)',
+    activeRegions, paintRegion,
+  )
 }
 
 /**
@@ -496,4 +528,32 @@ export async function clientPageNumbers(file, position = 'bottom-center') {
 
   return saveAndDownload(doc, 'numbered.pdf')
 }
+
+/**
+ * Scrub Metadata — strips Info dictionary fields (Author, Title, Creator, Producer, dates, custom keys)
+ * and deletes the catalog XMP Metadata stream so no identifying metadata leaks.
+ * @param {File} file - source PDF
+ */
+export async function clientScrubMetadata(file) {
+  const { PDFDocument, PDFName } = getPdfLib()
+  const bytes = await readFile(file)
+  const doc = await PDFDocument.load(bytes)
+
+  doc.setTitle('')
+  doc.setAuthor('')
+  doc.setSubject('')
+  doc.setKeywords([])
+  doc.setCreator('')
+  doc.setProducer('')
+
+  // Remove Info dict reference and catalog XMP Metadata stream completely
+  if (doc.context?.trailerInfo?.Info) {
+    delete doc.context.trailerInfo.Info
+  }
+  doc.catalog.delete(PDFName.of('Metadata'))
+
+  const outBytes = await doc.save({ useObjectStreams: true })
+  return { data: new Blob([outBytes], { type: 'application/pdf' }) }
+}
+
 

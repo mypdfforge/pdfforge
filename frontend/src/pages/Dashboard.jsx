@@ -58,7 +58,7 @@ export default function Dashboard({ onSelectTool, onHistory, onGoHome }) {
   return (
     <>
       <TopBar
-        title="PDFForge Workspace"
+        title="PDF Caliber Workspace"
         extraRight={
           <button className="btn btn-ghost" onClick={onHistory}>
             <Clock size={14} />

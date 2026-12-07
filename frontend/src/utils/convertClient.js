@@ -474,7 +474,7 @@ export async function pdfToExcelAst(file, onProgress, options = {}) {
     onProgress
   )
 
-  const ast = buildDocumentAst(pagesData, { title: file.name || 'PDFForge Spreadsheet' })
+  const ast = buildDocumentAst(pagesData, { title: file.name || 'PDF Caliber Spreadsheet' })
   const xlsxBlob = await exportAstToXlsx(ast, options)
   return { data: xlsxBlob }
 }

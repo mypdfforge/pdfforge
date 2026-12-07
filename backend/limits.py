@@ -24,9 +24,12 @@ def _allow(dq, limit, window, now):
 
 def _ip(scope):
     h = dict(scope["headers"])
+    cf_ip = h.get(b"cf-connecting-ip")
+    if cf_ip:
+        return cf_ip.decode().strip()
     xff = h.get(b"x-forwarded-for")
     if xff:
-        return xff.decode().split(",")[0].strip()
+        return xff.decode().split(",")[-1].strip()
     return scope["client"][0] if scope.get("client") else "unknown"
 
 

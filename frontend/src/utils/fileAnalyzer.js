@@ -115,17 +115,6 @@ export async function analyzeFile(file) {
         })
       }
 
-      if (meta.isInvoice) {
-        suggestions.push({
-          id:      'ai-chat',
-          icon:    '🤖',
-          title:   'Ask AI about this document',
-          reason:  'Invoice/statement detected — extract totals, summarize',
-          color:   '#9d97ff',
-          priority: 88,
-        })
-      }
-
       if (meta.pageCount > 10) {
         suggestions.push({
           id:      'organize',
@@ -136,29 +125,48 @@ export async function analyzeFile(file) {
           priority: 70,
         })
       }
-
-      if (!meta.isScanned && meta.hasText) {
-        suggestions.push({
-          id:      'ai-chat',
-          icon:    '🤖',
-          title:   'Chat with this document',
-          reason:  'Ask questions, get summaries, extract key info',
-          color:   '#9d97ff',
-          priority: 75,
-        })
-      }
     }
   } catch (e) {
     console.warn('analyzeFile error:', e)
   }
 
-  // ── 3. Multi-file hint ────────────────────────────────────────────
-  // (caller passes multiple files — handled externally)
+  // ── 3. Fixed 4 hero recommendations (Edit PDF, Merge PDF, Stamp PDF, OCR PDF) ──
+  const fixedSuggestions = [
+    {
+      id:       'editor',
+      icon:     '✦',
+      title:    'Edit PDF',
+      reason:   'Edit text right on the page while keeping original fonts, colors, and layout—with Design Lock, Reflow, Format Painter, Undo/Redo, and local browser autosave.',
+      color:    '#6c63ff',
+      priority: 100,
+    },
+    {
+      id:       'merge',
+      icon:     '⊕',
+      title:    'Merge PDF',
+      reason:   'Combine multiple PDFs into one, with quick access to delete, organize, and rotate pages in one smooth workflow.',
+      color:    '#3ecf8e',
+      priority: 90,
+    },
+    {
+      id:       'stamp',
+      icon:     '⚑',
+      title:    'Stamp PDF',
+      reason:   'Add APPROVED, DRAFT, or CONFIDENTIAL stamps with a live preview—100% in your browser.',
+      color:    '#f5a623',
+      priority: 80,
+    },
+    {
+      id:       'ocr',
+      icon:     '⌕',
+      title:    'OCR PDF',
+      reason:   'Turn scanned PDFs into searchable documents and extract text locally on your device.',
+      color:    '#f5a623',
+      priority: 70,
+    },
+  ]
 
-  // Sort by priority desc
-  suggestions.sort((a, b) => b.priority - a.priority)
-
-  return { suggestions: suggestions.slice(0, 4), metadata: meta }
+  return { suggestions: fixedSuggestions, metadata: meta }
 }
 
 export function analyzeMultipleFiles(files) {

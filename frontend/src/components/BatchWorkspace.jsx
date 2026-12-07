@@ -11,8 +11,9 @@
  */
 import React, { useState, useRef, useEffect, useCallback, useMemo, useReducer } from 'react'
 import { useDropzone } from 'react-dropzone'
-import { Upload, X, FileText, ChevronDown, ChevronRight, ShieldCheck, AlertCircle, Loader2, CheckCircle, Download, Share2 } from 'lucide-react'
+import { Upload, X, FileText, ChevronDown, ChevronRight, AlertCircle, Loader2, CheckCircle, Download, Share2 } from 'lucide-react'
 import TopBar from './TopBar'
+import DropZone from './DropZone'
 import { loadDoc, dropDoc } from '../utils/mergeClient'
 import { getThumbnailsProgressive, thumbsDone, evictFromCache, getFullResPage } from '../utils/thumbCache'
 import { makeZip } from '../utils/zipClient'
@@ -27,7 +28,7 @@ const WARN_BYTES = 300 * 1048576
 let seq = 0
 
 // ── files + thumbnails ───────────────────────────────────────────────────────
-export function useBatchFiles() {
+export function useBatchFiles(initialFiles) {
   const [files, setFiles] = useState([])
   const [errs, setErrs] = useState([])
   const thumbs = useRef({}).current            // fileId -> [{img,w,h}|null]  (mutated in place, repainted via tick)
@@ -61,6 +62,13 @@ export function useBatchFiles() {
       }
     }
   }, [bump, thumbs])
+  const seededRef = useRef(false)
+  useEffect(() => {
+    if (!seededRef.current && initialFiles?.length) {
+      seededRef.current = true
+      onDrop(initialFiles)
+    }
+  }, [initialFiles, onDrop])
   const accept = { 'application/pdf': ['.pdf'] }
   const dz = useDropzone({ onDrop, accept })
   const canvasDz = useDropzone({ onDrop, accept, noClick: true, noKeyboard: true })
@@ -90,16 +98,26 @@ export function useBatchRun(onError) {
       const { outputs, skipped: sk } = await job({ onProgress: setProgress, shouldCancel: () => stop.current })
       setSkipped(sk || [])
       if (!outputs.length) { onError('Nothing to download — select some pages first.'); setStatus('idle'); return }
-      if (outputs.length === 1) downloadBlob(outputs[0].blob, outputs[0].name)
-      else if (isCoarse() && outputs.length <= 3) setResults({ outputs, zipName })
-      else downloadBlob(await makeZip(outputs, setProgress), zipName)
+      if (outputs.length === 1) {
+        downloadBlob(outputs[0].blob, outputs[0].name)
+        setResults({ outputs, zipName })
+      } else if (isCoarse() && outputs.length <= 3) {
+        setResults({ outputs, zipName })
+      } else {
+        const zipBlob = await makeZip(outputs, setProgress)
+        downloadBlob(zipBlob, zipName)
+        setResults({ outputs, zipName, zipBlob })
+      }
       setStatus('done'); setTimeout(() => setStatus('idle'), 2500)
     } catch (e) {
       setStatus('idle')
       if (e.message !== 'cancelled') onError(`Export failed: ${e.message}`)
     } finally { setProgress(null) }
   }, [onError])
-  const zipResults = useCallback(async () => { if (results) downloadBlob(await makeZip(results.outputs), results.zipName) }, [results])
+  const zipResults = useCallback(async () => {
+    if (!results) return
+    downloadBlob(results.zipBlob || await makeZip(results.outputs), results.zipName)
+  }, [results])
   return { status, progress, results, skipped, run, cancel: () => { stop.current = true }, closeResults: () => setResults(null), zipResults }
 }
 
@@ -156,12 +174,20 @@ export default function BatchLayout({ title, subtitle, topProps, batch, sideTop,
     <div className="bw-root">
       <style>{CSS}</style>
       <TopBar {...topProps} title={title} subtitle={subtitle} />
+      {files.length === 0 ? (
+        <DropZone
+          getRootProps={dz.getRootProps}
+          getInputProps={dz.getInputProps}
+          isDragActive={dz.isDragActive}
+          title="Drop your PDFs here"
+          subtitle="or click to browse — add as many as you like"
+          errors={errs}
+        />
+      ) : (
+      <>
       <div className="bw-wrap">
         <aside className="bw-side">
           <div className="bw-top">
-            <div className="badge badge-browser" style={{ height: 'auto', padding: '6px 10px', whiteSpace: 'normal' }}>
-              <ShieldCheck size={13} /> Runs 100% in your browser • Zero data uploaded
-            </div>
             {files.length === 0 ? (
               <div {...dz.getRootProps()} className={`bw-drop${dz.isDragActive ? ' on' : ''}`}>
                 <input {...dz.getInputProps()} />
@@ -199,7 +225,7 @@ export default function BatchLayout({ title, subtitle, topProps, batch, sideTop,
                       <div title={f.name} className="bw-ellip" style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>Doc {i + 1}: {f.name}</div>
                       <div style={{ fontSize: 11, color: 'var(--text3)' }}>{f.count} pg • {formatBytes(f.size)}{summary ? ` • ${summary(f)}` : ''}</div>
                     </div>
-                    <button className="icon-btn" aria-label={`Remove ${f.name}`} onClick={e => { e.stopPropagation(); removeFile(f.id) }} style={{ width: 24, height: 24 }}><X size={13} /></button>
+                    <button className="icon-btn" aria-label={`Remove ${f.name}`} onClick={e => { e.stopPropagation(); removeFile(f.id) }} style={{ width: 32, height: 32 }}><X size={15} /></button>
                   </div>
                   {open && renderSideBody && <div className="bw-file-body">{renderSideBody(f, i + 1)}</div>}
                 </div>
@@ -238,6 +264,8 @@ export default function BatchLayout({ title, subtitle, topProps, batch, sideTop,
         </div>
       </div>
       {footer}
+      </>
+      )}
     </div>
   )
 }
@@ -276,22 +304,49 @@ export function BatchBar({ summary, note, buttons, run }) {
   return (
     <div className="bw-bar">
       {results && (
-        <div className="bw-results">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-            <strong style={{ fontSize: 13, color: 'var(--text)' }}>Your files are ready</strong>
-            <span style={{ flex: 1 }} />
-            <button className="btn btn-ghost" onClick={zipResults} style={{ height: 30 }}>Get all as .zip</button>
-            <button className="icon-btn" aria-label="Close" onClick={closeResults}><X size={14} /></button>
-          </div>
-          {results.outputs.map(o => (
-            <div key={o.name} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: '1px solid var(--border)' }}>
-              <CheckCircle size={14} color="var(--green)" />
-              <span className="bw-ellip" style={{ flex: 1, fontSize: 12, color: 'var(--text)' }}>{o.name}</span>
-              <span style={{ fontSize: 11, color: 'var(--text3)' }}>{formatBytes(o.blob.size)}</span>
-              <button className="btn btn-primary" style={{ height: 30 }} onClick={() => downloadBlob(o.blob, o.name)}><Download size={13} /> Save</button>
-              {typeof navigator !== 'undefined' && navigator.canShare && <button className="btn btn-ghost" style={{ height: 30 }} onClick={() => shareBlob(o.name, o.blob)}><Share2 size={13} /> Share</button>}
+        <div role="dialog" aria-modal="true" aria-label="Download complete" onClick={e => e.target === e.currentTarget && closeResults()}
+          style={{ position: 'fixed', inset: 0, zIndex: 95, background: 'var(--scrim)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+          <div style={{ background: 'var(--bg2)', border: '2px solid var(--border2)', borderRadius: 14, padding: 28, maxWidth: 440, width: '100%', textAlign: 'center', boxShadow: 'var(--shadow-modal)' }}>
+            <div style={{ width: 52, height: 52, borderRadius: '50%', background: 'var(--tint-green)', border: '2px solid var(--green)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px' }}>
+              <CheckCircle size={24} color="var(--green)" />
             </div>
-          ))}
+            <h3 style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)', marginBottom: 6 }}>
+              {results.outputs.length === 1 ? 'Done! File downloaded.' : `Done! ${results.outputs.length} files ready.`}
+            </h3>
+            <p style={{ fontSize: 13, color: 'var(--text3)', marginBottom: 16 }}>
+              {results.outputs.length === 1
+                ? `${results.outputs[0].name} • ${formatBytes(results.outputs[0].blob.size)}`
+                : results.zipBlob
+                  ? `${results.zipName} • ${formatBytes(results.zipBlob.size)}`
+                  : 'Save individual files or download all as a .zip'}
+            </p>
+            {skipped.length > 0 && (
+              <div style={{ fontSize: 12, color: 'var(--text2)', background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', marginBottom: 14, textAlign: 'left' }}>
+                Skipped: {skipped.map(s => `${s.name} (${s.reason})`).join(', ')}
+              </div>
+            )}
+            {results.outputs.length > 1 && !results.zipBlob && (
+              <div style={{ maxHeight: 180, overflowY: 'auto', textAlign: 'left', marginBottom: 14 }}>
+                {results.outputs.map(o => (
+                  <div key={o.name} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: '1px solid var(--border)' }}>
+                    <span className="bw-ellip" style={{ flex: 1, fontSize: 12, color: 'var(--text)' }}>{o.name}</span>
+                    <span style={{ fontSize: 11, color: 'var(--text3)' }}>{formatBytes(o.blob.size)}</span>
+                    <button className="btn btn-primary" style={{ height: 30 }} onClick={() => downloadBlob(o.blob, o.name)}><Download size={13} /> Save</button>
+                    {typeof navigator !== 'undefined' && navigator.canShare && <button className="btn btn-ghost" style={{ height: 30 }} onClick={() => shareBlob(o.name, o.blob)}><Share2 size={13} /> Share</button>}
+                  </div>
+                ))}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button className="btn btn-primary" style={{ height: 42, padding: '0 18px' }}
+                onClick={() => results.outputs.length === 1 ? downloadBlob(results.outputs[0].blob, results.outputs[0].name) : zipResults()}>
+                <Download size={15} /> Download again
+              </button>
+              <button className="btn btn-ghost" style={{ height: 42, padding: '0 18px' }} onClick={closeResults}>
+                Back to pages
+              </button>
+            </div>
+          </div>
         </div>
       )}
       <div className="bw-bar-row">
@@ -347,11 +402,11 @@ const CSS = `
 .bw-side{width:340px;flex-shrink:0;border-right:1px solid var(--border);background:var(--bg);overflow-y:auto;display:flex;flex-direction:column}
 .bw-top{display:flex;flex-direction:column;gap:10px;padding:12px;flex-shrink:0}
 .bw-list{display:flex;flex-direction:column;gap:8px;padding:0 12px 16px}
-.bw-drop{border:1px dashed var(--border2);background:var(--bg2);border-radius:10px;padding:16px 12px;text-align:center;cursor:pointer}
+.bw-drop{border:2px dashed var(--border2);background:var(--bg2);border-radius:10px;padding:18px 14px;text-align:center;cursor:pointer}
 .bw-drop.on{border-color:var(--brand)}
-.bw-drop.mini{padding:9px 12px;display:flex;gap:8px;align-items:center;justify-content:center;font-size:13px;font-weight:500;color:var(--brand)}
-.bw-file{background:var(--bg2);border:1px solid var(--border);border-left:4px solid var(--border);border-radius:8px;flex-shrink:0}
-.bw-file-head{display:flex;align-items:center;gap:6px;padding:7px 8px;cursor:pointer}
+.bw-drop.mini{padding:11px 12px;display:flex;gap:8px;align-items:center;justify-content:center;font-size:13px;font-weight:500;color:var(--brand)}
+.bw-file{background:var(--bg2);border:2px solid var(--border2);border-left:4px solid var(--border2);border-radius:8px;flex-shrink:0}
+.bw-file-head{display:flex;align-items:center;gap:8px;padding:10px 10px;cursor:pointer}
 .bw-file-body{padding:4px 10px 10px;display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--border)}
 .bw-ellip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bw-canvaswrap{flex:1;min-width:0;min-height:0;position:relative;display:flex}

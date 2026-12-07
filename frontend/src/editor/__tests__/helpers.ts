@@ -1,4 +1,4 @@
-import * as PDFLib from 'pdf-lib'
+import * as PDFLib from '@cantoo/pdf-lib'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,7 +12,7 @@ export const L: any = PDFLib
 
 let pdfjs: any
 export async function getPdfjs() {
-  if (!pdfjs) { pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs') }
+  if (!pdfjs) { pdfjs = await import('pdfjs-dist/legacy/build/pdf.js') }
   return pdfjs
 }
 export async function loadPdfjs(bytes: Uint8Array) {

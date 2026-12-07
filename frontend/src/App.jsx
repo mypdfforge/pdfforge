@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react'
-import Dashboard from './pages/Dashboard'
+import LandingPage from './pages/LandingPage'
 import Sidebar from './components/Sidebar'
 import CommandPalette from './components/CommandPalette'
 import FileHistory from './components/FileHistory'
@@ -34,8 +34,8 @@ const idFromHash = () => {
   const path = window.location.pathname
   if (path !== '/' && path !== '/index.html') return '404'
   const id = window.location.hash.replace(/^#\/?/, '')
-  if (!id) return null
-  return (toolById(id) || LEGAL_TITLES[id]) ? id : '404'
+  if (!id || id.startsWith('lp-')) return null
+  return (id === 'workspace' || toolById(id) || LEGAL_TITLES[id]) ? id : '404'
 }
 
 export default function App() {
@@ -56,14 +56,16 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    setCollapsed(!!toolId)
+    setCollapsed(!!toolId && toolId !== 'workspace')
     document.title = toolId === '404'
       ? `Page not found: ${APP_NAME}`
       : LEGAL_TITLES[toolId]
         ? `${LEGAL_TITLES[toolId]}: ${APP_NAME}`
-        : toolId
-          ? `${toolById(toolId).label}: ${APP_NAME}`
-          : `${APP_NAME}: PDF tools that run in your browser`
+        : toolId === 'workspace'
+          ? `Workspace: ${APP_NAME}`
+          : toolId
+            ? `${toolById(toolId).label}: ${APP_NAME}`
+            : `${APP_NAME}: PDF tools that run in your browser`
   }, [toolId])
 
   useEffect(() => {
@@ -107,6 +109,22 @@ export default function App() {
   const fileProps = pendingFiles ? { initialFiles: pendingFiles } : {}
   const Page = toolId && STANDALONE[toolId]
 
+  if (!toolId || toolId === 'workspace') {
+    return (
+      <>
+        <LandingPage
+          onNavigate={go}
+          onSearch={() => setPalette(true)}
+          onHistory={() => setHistory(true)}
+          dark={dark}
+          onToggleTheme={toggleTheme}
+        />
+        {palette && <CommandPalette onClose={() => setPalette(false)} onSelect={id => go(id)}/>}
+        {history && <FileHistory onClose={() => setHistory(false)}/>}
+      </>
+    )
+  }
+
   return (
     <div className={`app${collapsed ? ' collapsed' : ''}${drawer ? ' drawer-open' : ''}`}>
       <Sidebar current={toolId} collapsed={collapsed} onToggle={() => setCollapsed(c => !c)}
@@ -117,8 +135,7 @@ export default function App() {
       <div className="scrim" onClick={() => setDrawer(false)}/>
       <main className="main" id="main">
         <Suspense fallback={<p role="status" style={{ padding:40, color:'var(--text3)' }}>Loading…</p>}>
-          {!toolId ? <Dashboard onSelectTool={go} onHistory={() => setHistory(true)} {...shared}/>
-           : toolId === '404' ? <NotFoundPage onGoHome={goHome}/>
+          {toolId === '404' ? <NotFoundPage onGoHome={goHome}/>
            : LEGAL_TITLES[toolId] ? <LegalPage page={toolId} onNavigate={go} {...shared}/>
            : Page  ? <Page {...shared} {...fileProps}/>
            : <GenericTool key={toolId} toolId={toolId} onSelectTool={go} {...shared} {...fileProps}/>}

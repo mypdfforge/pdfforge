@@ -3,6 +3,7 @@ import { useDropzone } from 'react-dropzone'
 import { Upload, Loader2, CheckCircle, AlertCircle, Info, X, Download,
          RotateCw, Trash2, Copy, ZoomIn, Undo2, FileText, ChevronUp, ChevronDown, Check, ChevronLeft, ChevronRight, Zap, Search, Target, Lock, AlertTriangle } from 'lucide-react'
 import TopBar from '../components/TopBar'
+import DropZone from '../components/DropZone'
 import MergeToolPage from './MergeToolPage'
 import BatchToolPage from './BatchToolPage'
 import * as api from '../utils/api'
@@ -390,7 +391,7 @@ function ToolPageInner(props) {
   return <LegacyToolPageInner {...props} />
 }
 
-function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, showCategories, activeCategory, onCategoryChange, search, onSearch }) {
+function LegacyToolPageInner({ toolId, initialFiles, onBack, dark, onToggleTheme, onGoHome, showCategories, activeCategory, onCategoryChange, search, onSearch }) {
   const cfg = CONFIGS[toolId]
 
   const [files,         setFiles]         = useState([])
@@ -468,6 +469,13 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
     setSelectedPages(new Set()); setPageRotations({}); setDeletedPages(new Set()); setDuplicatedAfter({})
   }, [cfg])
   const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, accept, maxFiles: cfg?.multi ? 20 : 1 })
+  const seededRef = useRef(false)
+  useEffect(() => {
+    if (!seededRef.current && initialFiles?.length && accept['application/pdf']) {
+      seededRef.current = true
+      onDrop(cfg?.multi ? initialFiles : [initialFiles[0]])
+    }
+  }, [initialFiles, onDrop, accept, cfg])
 
   // Sync selected pages → vals.pages for tools that need it
   useEffect(() => {
@@ -791,7 +799,7 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
   const showSplit      = !cfg.noPreview
 
   const dropZoneJSX = (
-    <div {...getRootProps()} style={{ background:isDragActive?'rgba(91,91,214,0.06)':'var(--bg2)', border:`1px dashed ${isDragActive?'var(--accent)':'var(--border)'}`, borderRadius:'10px', padding:'24px 16px', textAlign:'center', cursor:'pointer', transition:'all 0.15s' }}>
+    <div {...getRootProps()} style={{ background:isDragActive?'rgba(91,91,214,0.06)':'var(--bg2)', border:`2px dashed ${isDragActive?'var(--accent)':'var(--border2)'}`, borderRadius:'10px', padding:'24px 16px', textAlign:'center', cursor:'pointer', transition:'all 0.15s' }}>
       <input {...getInputProps()}/>
       <Upload size={16} color="var(--accent2)" style={{ display:'block', margin:'0 auto 7px'}}/>
       {isDragActive
@@ -904,7 +912,15 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
       {/* Zoom modal */}
       {zoomPage && <ZoomModal file={files[0]} pageNum={zoomPage} onClose={() => setZoomPage(null)}/>}
 
-      {showSplit ? (
+      {files.length === 0 ? (
+        <DropZone
+          getRootProps={getRootProps}
+          getInputProps={getInputProps}
+          isDragActive={isDragActive}
+          title={cfg.multi ? 'Drop your files here' : 'Drop your file here'}
+          subtitle={cfg.multi ? 'or click to browse — multiple files supported' : 'or click to browse'}
+        />
+      ) : showSplit ? (
         <div className="tp-split-wrap" style={{ display:'flex', flex:1, height:'calc(100vh - 52px)', overflow:'hidden' }}>
 
           {/* ── Left controls panel ── */}
@@ -1238,7 +1254,7 @@ function LegacyToolPageInner({ toolId, onBack, dark, onToggleTheme, onGoHome, sh
             </div>
           ) : (
             <button onClick={run} disabled={!files.length||status==='loading'}
-              style={{ width:'100%', padding:'11px', fontSize:'14px', fontWeight:600, borderRadius:'9px', border:'none',
+              style={{ width:'100%', minHeight:'48px', padding:'12px 14px', fontSize:'15px', fontWeight:600, borderRadius:'9px', border:'none',
                 cursor:!files.length?'not-allowed':'pointer', opacity:!files.length?0.45:1,
                 display:'flex', alignItems:'center', justifyContent:'center', gap:'8px',
                 background:status==='done'?'var(--green)':'var(--accent)', color:'var(--ink-on-accent)',
@@ -1343,7 +1359,7 @@ function ClassicPreviewPanel({ file, selectedPages }) {
 // merge + the page-selection tools get a multi-file visual workspace; every other tool keeps the old flow
 const BATCH_TOOLS = ['split', 'extract', 'delete', 'duplicate']
 export default function ToolPage(props) {
-  if (props.toolId === 'merge') return <MergeToolPage onBack={props.onBack} />
+  if (props.toolId === 'merge') return <MergeToolPage onBack={props.onBack} initialFiles={props.initialFiles} />
   if (BATCH_TOOLS.includes(props.toolId)) return <BatchToolPage key={props.toolId} {...props} />
   return <ToolPageInner {...props} />
 }

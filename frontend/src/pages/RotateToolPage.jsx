@@ -1,9 +1,10 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { useDropzone } from 'react-dropzone'
 import TopBar from '../components/TopBar'
+import DropZone from '../components/DropZone'
 import {
   Upload, Loader2, CheckCircle, AlertCircle, FileText, X, ZoomIn, RotateCw, RotateCcw,
-  Undo2, GripVertical, ChevronUp, ChevronDown, ShieldCheck,
+  Undo2, GripVertical, ChevronUp, ChevronDown,
 } from 'lucide-react'
 import { downloadBlob } from '../utils/api'
 import { formatBytes } from '../utils/credits'
@@ -20,10 +21,10 @@ let seq = 0
 const CSS = `
 .mp-root{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
 .mp-wrap{display:flex;flex:1;min-height:0;overflow:hidden}
-.mp-side{width:300px;flex-shrink:0;min-height:0;border-right:1px solid var(--border);display:flex;flex-direction:column;background:var(--bg)}
+.mp-side{width:324px;flex-shrink:0;min-height:0;border-right:1px solid var(--border);display:flex;flex-direction:column;background:var(--bg)}
 .mp-top{padding:14px 14px 0;display:flex;flex-direction:column;gap:10px;flex-shrink:0}
-.mp-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:10px 14px;display:flex;flex-direction:column;gap:6px}
-.mp-foot{flex-shrink:0;padding:12px 14px;border-top:1px solid var(--border);background:var(--bg);box-shadow:0 -6px 14px -8px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:8px}
+.mp-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:10px 14px;display:flex;flex-direction:column;gap:8px}
+.mp-foot{flex-shrink:0;padding:14px 16px 16px;border-top:1px solid var(--border);background:var(--bg);box-shadow:0 -6px 14px -8px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:10px}
 .mp-canvas{flex:1;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px 24px 24px}
 .mp-card{transition:transform .18s ease,opacity .15s}
 .mp-actions{opacity:0;transition:opacity .12s}
@@ -107,11 +108,10 @@ const PageCard = React.memo(function PageCard({ pg, num, src, docN, color, h }) 
 
         {/* Page label and rotation badge */}
         <div style={{ textAlign:'center', marginTop:7, fontSize:11, fontWeight:600, color:'var(--text3)' }}>
-          <div style={{ width:W, boxSizing:'border-box', margin:'0 auto 4px', padding:'3px 6px', borderRadius:6, background:color, color:'var(--ink-on-accent)', fontSize:11, fontWeight:700, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>
-            Doc {docN} · p. {pg.origIdx + 1}
+          <div style={{ width:W, boxSizing:'border-box', margin:'0 auto', padding:'3px 6px', borderRadius:6, background:color, color:'var(--ink-on-accent)', fontSize:11, fontWeight:700, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>
+            {num} · Doc {docN} p.{pg.origIdx + 1}
           </div>
-          Page {num}
-          {pg.rotation !== 0 && <span style={{ color:'var(--brand)', marginLeft:5, fontWeight:700 }}>{pg.rotation}°</span>}
+          {pg.rotation !== 0 && <div style={{ marginTop:3, color:'var(--brand)', fontWeight:700 }}>{pg.rotation}°</div>}
         </div>
 
         {/* Mobile action bar */}
@@ -160,7 +160,7 @@ async function zipRotatedSeparately(files, pages, onProgress, opts) {
 }
 
 // ── RotateToolPage (Copied and adapted directly from MergeToolPage) ───────────
-export default function RotateToolPage({ onBack }) {
+export default function RotateToolPage({ onBack, initialFiles }) {
   const [files, setFiles]   = useState([])
   const [pages, setPages]   = useState([])
   const [errs, setErrs]     = useState([])
@@ -221,6 +221,13 @@ export default function RotateToolPage({ onBack }) {
 
   const dz = useDropzone({ onDrop, accept: { 'application/pdf': ['.pdf'] } })
   const canvas = useDropzone({ onDrop, accept: { 'application/pdf': ['.pdf'] }, noClick: true, noKeyboard: true })
+  const seededRef = useRef(false)
+  useEffect(() => {
+    if (!seededRef.current && initialFiles?.length) {
+      seededRef.current = true
+      onDrop(initialFiles)
+    }
+  }, [initialFiles, onDrop])
 
   // File reordering and removal (from MergeToolPage)
   const reorderFile = (from, to) => {
@@ -294,6 +301,18 @@ export default function RotateToolPage({ onBack }) {
       <TopBar onBack={onBack} title="Rotate PDF" subtitle="Rotate pages across one or many PDFs, then save" />
       {zoom && <ZoomModal {...zoom} onClose={closeZoom} />}
 
+      {files.length === 0 ? (
+        <DropZone
+          getRootProps={dz.getRootProps}
+          getInputProps={dz.getInputProps}
+          isDragActive={dz.isDragActive}
+          icon={<RotateCw size={22} aria-hidden="true" />}
+          title="Drop your PDFs here"
+          subtitle="or click to browse — multiple PDFs supported"
+          errors={errs}
+        />
+      ) : (
+      <>
       <div className="mp-wrap">
         {/* ── Left Sidebar (Exact Merge Tool look and feel) ── */}
         <aside className={`mp-side${isFilesOpen ? ' open' : ''}`}>
@@ -314,12 +333,8 @@ export default function RotateToolPage({ onBack }) {
 
           <div className="mp-side-content">
             <div className="mp-top">
-              <div className="badge badge-browser" style={{ height:'auto', padding:'6px 10px', whiteSpace:'normal' }}>
-                <ShieldCheck size={13}/> Runs 100% in your browser • Zero data uploaded
-              </div>
-
               {/* Exact drop box from MergeToolPage */}
-              <div {...dz.getRootProps()} style={{ border:`1px dashed ${dz.isDragActive ? 'var(--brand)' : 'var(--border2)'}`, background:'var(--bg2)', borderRadius:10, padding:'16px 12px', textAlign:'center', cursor:'pointer' }}>
+              <div {...dz.getRootProps()} style={{ border:`2px dashed ${dz.isDragActive ? 'var(--brand)' : 'var(--border2)'}`, background:'var(--bg2)', borderRadius:10, padding:'18px 14px', textAlign:'center', cursor:'pointer' }}>
                 <input {...dz.getInputProps()}/>
                 <Upload size={16} color="var(--brand)" style={{ display:'block', margin:'0 auto 6px' }}/>
                 <p style={{ fontSize:13, fontWeight:500, color:'var(--text)' }}>Drop PDFs or <span style={{ color:'var(--brand)' }}>browse</span></p>
@@ -328,14 +343,14 @@ export default function RotateToolPage({ onBack }) {
               {/* Quick batch rotate shortcuts */}
               {files.length > 0 && (
                 <div style={{ display:'flex', gap:6 }}>
-                  <button className="btn btn-ghost" onClick={() => h.rotateAll(90)} style={{ flex:1, height:30, fontSize:12, padding:'0 8px' }}>
-                    <RotateCw size={12}/> All +90°
+                  <button className="btn btn-ghost" onClick={() => h.rotateAll(90)} style={{ flex:1, height:38, fontSize:13, padding:'0 8px' }}>
+                    <RotateCw size={13}/> All +90°
                   </button>
-                  <button className="btn btn-ghost" onClick={() => h.rotateAll(-90)} style={{ flex:1, height:30, fontSize:12, padding:'0 8px' }}>
-                    <RotateCcw size={12}/> All -90°
+                  <button className="btn btn-ghost" onClick={() => h.rotateAll(-90)} style={{ flex:1, height:38, fontSize:13, padding:'0 8px' }}>
+                    <RotateCcw size={13}/> All -90°
                   </button>
                   {rotatedCount > 0 && (
-                    <button className="btn btn-ghost" onClick={h.resetAll} style={{ height:30, fontSize:11, padding:'0 8px', color:'var(--text3)' }}>
+                    <button className="btn btn-ghost" onClick={h.resetAll} style={{ height:38, fontSize:12, padding:'0 10px', color:'var(--text3)' }}>
                       Reset
                     </button>
                   )}
@@ -356,26 +371,26 @@ export default function RotateToolPage({ onBack }) {
                 <div key={f.id}
                   onDragOver={e => { if (fileDrag.current != null) { e.preventDefault(); setFileOver(i) } }}
                   onDrop={() => { const from = fileDrag.current; fileDrag.current = null; setFileOver(null); if (from != null) reorderFile(from, i) }}
-                  style={{ display:'flex', alignItems:'center', gap:6, padding:'7px 8px', background:'var(--bg2)', border:`1px solid ${fileOver === i ? 'var(--brand)' : 'var(--border)'}`, borderRadius:8, flexShrink:0 }}>
+                  style={{ display:'flex', alignItems:'center', gap:8, padding:12, background:'var(--bg2)', border:`2px solid ${fileOver === i ? 'var(--brand)' : 'var(--border2)'}`, borderRadius:8, flexShrink:0 }}>
                   <span draggable aria-label="Drag to reorder"
                     onDragStart={e => { fileDrag.current = i; e.dataTransfer.setData('text/plain', 'file'); e.dataTransfer.setDragImage(e.currentTarget.parentElement, 10, 10) }}
                     onDragEnd={() => { fileDrag.current = null; setFileOver(null) }}
-                    style={{ display:'flex', cursor:'grab', flexShrink:0 }}><GripVertical size={14} color="var(--text3)"/></span>
-                  <FileText size={14} color={f.color} style={{ flexShrink:0 }}/>
+                    style={{ display:'flex', cursor:'grab', flexShrink:0 }}><GripVertical size={15} color="var(--text3)"/></span>
+                  <FileText size={16} color={f.color} style={{ flexShrink:0 }}/>
                   <div style={{ flex:1, minWidth:0 }}>
-                    <div title={f.name} style={{ fontSize:12, fontWeight:600, color:'var(--text)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>Doc {i + 1}: {f.name}</div>
-                    <div style={{ fontSize:11, color:'var(--text3)' }}>{f.count} pg • {formatBytes(f.size)}</div>
+                    <div title={f.name} style={{ fontSize:14, fontWeight:600, color:'var(--text)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>Doc {i + 1}: {f.name}</div>
+                    <div style={{ fontSize:12, color:'var(--text3)' }}>{f.count} pg • {formatBytes(f.size)}</div>
                   </div>
-                  <button className="icon-btn" aria-label="Move up" disabled={i === 0} onClick={() => reorderFile(i, i - 1)} style={{ width:24, height:24 }}><ChevronUp size={13}/></button>
-                  <button className="icon-btn" aria-label="Move down" disabled={i === files.length - 1} onClick={() => reorderFile(i, i + 1)} style={{ width:24, height:24 }}><ChevronDown size={13}/></button>
-                  <button className="icon-btn" aria-label="Rotate all pages in this file" title="Rotate all pages in this file +90°" onClick={() => h.rotate(pages.filter(p => p.fileId === f.id).map(p => p.id), 90)} style={{ width:24, height:24 }}><RotateCw size={13}/></button>
-                  <button className="icon-btn" aria-label="Remove file" onClick={() => removeFile(f.id)} style={{ width:24, height:24 }}><X size={13}/></button>
+                  <button className="icon-btn" aria-label="Move up" disabled={i === 0} onClick={() => reorderFile(i, i - 1)} style={{ width:32, height:32 }}><ChevronUp size={15}/></button>
+                  <button className="icon-btn" aria-label="Move down" disabled={i === files.length - 1} onClick={() => reorderFile(i, i + 1)} style={{ width:32, height:32 }}><ChevronDown size={15}/></button>
+                  <button className="icon-btn" aria-label="Rotate all pages in this file" title="Rotate all pages in this file +90°" onClick={() => h.rotate(pages.filter(p => p.fileId === f.id).map(p => p.id), 90)} style={{ width:32, height:32 }}><RotateCw size={15}/></button>
+                  <button className="icon-btn" aria-label="Remove file" onClick={() => removeFile(f.id)} style={{ width:32, height:32 }}><X size={15}/></button>
                 </div>
               ))}
             </div>
 
             <div className="mp-foot">
-              <div style={{ fontSize:12, color:'var(--text2)', display:'flex', gap:10, flexWrap:'wrap' }}>
+              <div style={{ fontSize:13, color:'var(--text2)', display:'flex', gap:10, flexWrap:'wrap' }}>
                 <span>{files.length} file{files.length !== 1 && 's'}</span>
                 <span>{pages.length} pages</span>
                 {rotatedCount > 0 && <span>{rotatedCount} rotated</span>}
@@ -385,28 +400,28 @@ export default function RotateToolPage({ onBack }) {
               {/* If 1 file: direct download rotated PDF */}
               {files.length <= 1 ? (
                 <button className="btn btn-primary" disabled={!pages.length || state === 'loading'} onClick={() => run(false)}
-                  style={{ height:40, background: state === 'done' ? 'var(--green)' : undefined }}>
-                  {state === 'loading' ? <><Loader2 size={14} className="spin"/> Saving {pct}%</>
-                    : state === 'done' ? <><CheckCircle size={14}/> Downloaded!</>
+                  style={{ height:48, fontSize:15, background: state === 'done' ? 'var(--green)' : undefined }}>
+                  {state === 'loading' ? <><Loader2 size={15} className="spin"/> Saving {pct}%</>
+                    : state === 'done' ? <><CheckCircle size={15}/> Downloaded!</>
                     : 'Download Rotated PDF'}
                 </button>
               ) : (
                 <>
                   {/* If multiple files: Download separately (.zip) is primary */}
                   <button className="btn btn-primary" disabled={!pages.length || state === 'loading'} onClick={() => run(true)}
-                    style={{ height:40, background: state === 'done' ? 'var(--green)' : undefined }}>
-                    {state === 'loading' ? <><Loader2 size={14} className="spin"/> Packaging {pct}%</>
-                      : state === 'done' ? <><CheckCircle size={14}/> Downloaded!</>
+                    style={{ height:48, fontSize:15, background: state === 'done' ? 'var(--green)' : undefined }}>
+                    {state === 'loading' ? <><Loader2 size={15} className="spin"/> Packaging {pct}%</>
+                      : state === 'done' ? <><CheckCircle size={15}/> Downloaded!</>
                       : `Download ${files.length} Files (.zip)`}
                   </button>
-                  <button className="btn btn-ghost" disabled={!pages.length || state === 'loading'} onClick={() => run(false)} style={{ height:36 }}>
+                  <button className="btn btn-ghost" disabled={!pages.length || state === 'loading'} onClick={() => run(false)} style={{ height:44, fontSize:14 }}>
                     Merge & download (.pdf)
                   </button>
                 </>
               )}
 
-              <label style={{ fontSize:11, color:'var(--text3)', display:'flex', gap:6, alignItems:'center', cursor:'pointer' }}>
-                <input type="checkbox" checked={keepForms} onChange={e => setKeepForms(e.target.checked)}/>
+              <label style={{ fontSize:12, color:'var(--text3)', display:'flex', gap:8, alignItems:'flex-start', cursor:'pointer', lineHeight:1.35 }}>
+                <input type="checkbox" checked={keepForms} onChange={e => setKeepForms(e.target.checked)} style={{ marginTop:2 }}/>
                 Keep forms fillable
               </label>
             </div>
@@ -476,6 +491,8 @@ export default function RotateToolPage({ onBack }) {
             )}
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   )

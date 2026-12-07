@@ -1,6 +1,7 @@
-import React, { useState, useCallback } from 'react'
+import React, { useState, useCallback, useEffect, useRef } from 'react'
 import { useDropzone } from 'react-dropzone'
 import TopBar from '../components/TopBar'
+import DropZone from '../components/DropZone'
 import { Upload, Loader2, CheckCircle, AlertCircle, ArrowRight, Languages, FileText, X } from 'lucide-react'
 import { downloadBlob } from '../utils/api'
 
@@ -59,7 +60,7 @@ function LangSelect({ value, onChange, options, label }) {
   )
 }
 
-export default function TranslateToolPage({ onBack, dark, onToggleTheme, onGoHome, showCategories, activeCategory, onCategoryChange, search, onSearch }) {
+export default function TranslateToolPage({ onBack, initialFiles, dark, onToggleTheme, onGoHome, showCategories, activeCategory, onCategoryChange, search, onSearch }) {
   const [file,       setFile]       = useState(null)
   const [sourceLang, setSourceLang] = useState('auto')
   const [targetLang, setTargetLang] = useState('en')
@@ -73,6 +74,13 @@ export default function TranslateToolPage({ onBack, dark, onToggleTheme, onGoHom
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop, accept: { 'application/pdf': ['.pdf'] }, maxFiles: 1,
   })
+  const seededRef = useRef(false)
+  useEffect(() => {
+    if (!seededRef.current && initialFiles?.length) {
+      seededRef.current = true
+      onDrop(initialFiles)
+    }
+  }, [initialFiles, onDrop])
 
   const swapLangs = () => {
     if (sourceLang === 'auto') return
@@ -102,6 +110,14 @@ export default function TranslateToolPage({ onBack, dark, onToggleTheme, onGoHom
         showCategories={showCategories} activeCategory={activeCategory}
         onCategoryChange={onCategoryChange} search={search} onSearch={onSearch} />
 
+      {!file ? (
+        <DropZone
+          getRootProps={getRootProps}
+          getInputProps={getInputProps}
+          isDragActive={isDragActive}
+          icon={<Languages size={22} aria-hidden="true" />}
+        />
+      ) : (
       <div style={{ display: 'flex', flex: 1, height: 'calc(100vh - 52px)', overflow: 'hidden' }}>
 
         {/* ── Sidebar ── */}
@@ -214,6 +230,7 @@ export default function TranslateToolPage({ onBack, dark, onToggleTheme, onGoHom
           )}
         </div>
       </div>
+      )}
     </div>
   )
 }

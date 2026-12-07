@@ -1450,7 +1450,7 @@ export async function buildPptxBlob(models, o = {}) {
   const slideDims = resolveSlideDims(activeModels, o.slideLayout || 'auto')
   const createDeck = () => {
     const pptx = new PptxConstructor()
-    pptx.author = 'PDFForge'
+    pptx.author = 'PDF Caliber'
     pptx.title = U.cleanText(o.title || 'Converted Presentation')
     if (slideDims.custom) {
       pptx.defineLayout({ name: slideDims.layoutName, width: slideDims.width, height: slideDims.height })

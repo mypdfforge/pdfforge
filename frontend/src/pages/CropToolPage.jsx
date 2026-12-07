@@ -140,7 +140,7 @@ function CropModal({ files, thumbs, active, setActive, frac, onCommit, onApplyFi
 
 // ── page ─────────────────────────────────────────────────────────────────────
 export default function CropToolPage(props) {
-  const batch = useBatchFiles()
+  const batch = useBatchFiles(props.initialFiles)
   const { files, thumbs, setErrs } = batch
   const run = useBatchRun(m => setErrs(e => [...e, m]))
   const [allBox, setAllBox] = useState(null)

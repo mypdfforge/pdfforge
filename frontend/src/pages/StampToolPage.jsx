@@ -2,6 +2,7 @@ import React, { useState, useCallback, useRef, useEffect } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { Loader2, CheckCircle, AlertCircle, ImageIcon, ChevronLeft, ChevronRight, Download, FileText, X } from 'lucide-react'
 import TopBar from '../components/TopBar'
+import DropZone from '../components/DropZone'
 import { clientStamp } from '../utils/editClient'
 import { downloadBlob } from '../utils/api'
 import { getThumbnailsProgressive, getFullResPage } from '../utils/thumbCache'
@@ -45,7 +46,7 @@ function drawStamp(imgSrc, stampText, stampColor, position, fontSize, customImag
   })
 }
 
-export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, showCategories, activeCategory, onCategoryChange, search, onSearch }) {
+export default function StampToolPage({ onBack, initialFiles, dark, onToggleTheme, onGoHome, showCategories, activeCategory, onCategoryChange, search, onSearch }) {
   const [file,        setFile]         = useState(null)
   const [pages,       setPages]        = useState([])
   const [activePage,  setActivePage]   = useState(1)
@@ -75,6 +76,13 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
     getThumbnailsProgressive(f,(t)=>{if(first){setLoading(false);first=false}if(t.img)setPages(p=>[...p,t])},5)
   },[])
   const {getRootProps,getInputProps,isDragActive}=useDropzone({onDrop,accept:{'application/pdf':['.pdf']},maxFiles:1})
+  const seededRef = useRef(false)
+  useEffect(() => {
+    if (!seededRef.current && initialFiles?.length) {
+      seededRef.current = true
+      onDrop(initialFiles)
+    }
+  }, [initialFiles, onDrop])
 
   const onImgDrop=useCallback(accepted=>{const r=new FileReader();r.onload=e=>{setCustomImage(e.target.result);setLabel('')};r.readAsDataURL(accepted[0])},[])
   const {getRootProps:getImgProps,getInputProps:getImgInput}=useDropzone({onDrop:onImgDrop,accept:{'image/*':[]},maxFiles:1})
@@ -122,15 +130,12 @@ export default function StampToolPage({ onBack, dark, onToggleTheme, onGoHome, s
         onCategoryChange={onCategoryChange} search={search} onSearch={onSearch}/>
 
       {!file ? (
-        <div style={{ flex:1, display:'flex', alignItems:'center', justifyContent:'center', padding:'40px' }}>
-          <div style={{ maxWidth:'460px', width:'100%' }}>
-            <div {...getRootProps()} style={{ background:isDragActive?'rgba(249,115,22,0.08)':'var(--bg2)', border:`2px dashed ${isDragActive?'var(--brand)':'var(--border)'}`, borderRadius:'16px', padding:'56px 40px', textAlign:'center', cursor:'pointer' }}>
-              <input {...getInputProps()}/><div style={{ fontSize:'38px', marginBottom:'14px', opacity:0.5 }}>◆</div>
-              <p style={{ color:ink, fontWeight:600, fontSize:'15px', marginBottom:'7px' }}>Drop your PDF here</p>
-              <p style={{ color:ink, fontSize:'12px', opacity:0.85 }}>or click to browse</p>
-            </div>
-          </div>
-        </div>
+        <DropZone
+          getRootProps={getRootProps}
+          getInputProps={getInputProps}
+          isDragActive={isDragActive}
+          icon={<span style={{ fontSize:'20px' }}>◆</span>}
+        />
       ) : (
         <div style={{ display:'flex', flex:1, overflow:'hidden', minHeight:0 }}>
 
