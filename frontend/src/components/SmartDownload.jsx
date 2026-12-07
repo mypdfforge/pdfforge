@@ -22,9 +22,9 @@ const NEXT_ACTIONS = {
   merge:         ['compress', 'organize', 'sign'],
   split:         ['compress', 'watermark', 'pdf-to-word'],
   watermark:     ['compress', 'sign', 'protect'],
-  'pdf-to-word': ['compress', 'merge', 'translate'],
+  'pdf-to-word': ['compress', 'merge', 'watermark'],
   'word-to-pdf': ['compress', 'sign', 'watermark'],
-  ocr:           ['compress', 'translate', 'pdf-to-word'],
+  ocr:           ['compress', 'sign', 'pdf-to-word'],
   sign:          ['compress', 'protect', 'watermark'],
   default:       ['compress', 'merge', 'sign'],
 }

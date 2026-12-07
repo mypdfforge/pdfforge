@@ -18,7 +18,6 @@ const STANDALONE = {
   sign:      lazy(() => import('./pages/SignPDFPage')),
   // PaddleOCR engine (100% in-browser)
   ocr:       lazy(() => import('./pages/OCRToolPage')),
-  translate: lazy(() => import('./pages/TranslateToolPage')),
   redact:    lazy(() => import('./pages/RedactToolPage')),
   findreplace: lazy(() => import('./pages/FindReplaceToolPage')),
   'html-to-pdf': lazy(() => import('./pages/HtmlToPdfPage')),

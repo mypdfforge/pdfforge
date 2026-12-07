@@ -272,7 +272,7 @@ export default function LandingPage({ onNavigate, onSearch, onHistory, dark, onT
           <div className="lp-faq" style={{ marginTop: 24 }}>
             <details>
               <summary>Are my files uploaded?</summary>
-              <p>No for {nBrowser} of {TOOLS.length} tools — they run in your browser with zero file uploads. Only Translate PDF uses a server.</p>
+              <p>No — all {TOOLS.length} tools run in your browser with zero file uploads.</p>
             </details>
             <details>
               <summary>Do I need an account?</summary>
