@@ -28,6 +28,21 @@ const LegalPage = lazy(() => import('./pages/LegalPage'))
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
 
 const LEGAL_TITLES = { privacy: 'Privacy Policy', terms: 'Terms & Conditions' }
+
+class PageErrorBoundary extends React.Component {
+  state = { error: null }
+  static getDerivedStateFromError(error) { return { error } }
+  componentDidUpdate(prev) { if (prev.resetKey !== this.props.resetKey && this.state.error) this.setState({ error: null }) }
+  render() {
+    if (!this.state.error) return this.props.children
+    return (
+      <div role="alert" style={{ padding: 40, color: 'var(--text2)' }}>
+        <p style={{ fontWeight: 600, marginBottom: 8 }}>Something went wrong loading this page.</p>
+        <button type="button" onClick={this.props.onGoHome} style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg2)', color: 'var(--text)', cursor: 'pointer' }}>Back to Home</button>
+      </div>
+    )
+  }
+}
 const THEME_KEY = 'pdfforge-theme'
 const idFromHash = () => {
   const path = window.location.pathname
@@ -63,7 +78,7 @@ export default function App() {
         : toolId === 'workspace'
           ? `Workspace: ${APP_NAME}`
           : toolId
-            ? `${toolById(toolId).label}: ${APP_NAME}`
+            ? `${toolById(toolId)?.label ?? toolId}: ${APP_NAME}`
             : `${APP_NAME}: PDF tools that run in your browser`
   }, [toolId])
 
@@ -95,8 +110,7 @@ export default function App() {
 
   // handleTool keeps the (id, category, files) signature SmartUpload/ToolPage already call.
   const go = useCallback((id, _category, files) => {
-    if (files) setPendingFiles(files)
-    if (!id) setPendingFiles(null)
+    setPendingFiles(files || null)
     if (window.location.pathname !== '/') window.history.replaceState(null, '', '/')
     window.location.hash = id ? `/${id}` : '/'
     setToolId(id || null)
@@ -133,12 +147,14 @@ export default function App() {
         dark={dark} onToggleTheme={toggleTheme}/>
       <div className="scrim" onClick={() => setDrawer(false)}/>
       <main className="main" id="main">
-        <Suspense fallback={<p role="status" style={{ padding:40, color:'var(--text3)' }}>Loading…</p>}>
-          {toolId === '404' ? <NotFoundPage onGoHome={goHome}/>
-           : LEGAL_TITLES[toolId] ? <LegalPage page={toolId} onNavigate={go} {...shared}/>
-           : Page  ? <Page {...shared} {...fileProps}/>
-           : <GenericTool key={toolId} toolId={toolId} onSelectTool={go} {...shared} {...fileProps}/>}
-        </Suspense>
+        <PageErrorBoundary resetKey={toolId} onGoHome={goHome}>
+          <Suspense fallback={<p role="status" style={{ padding:40, color:'var(--text3)' }}>Loading…</p>}>
+            {toolId === '404' ? <NotFoundPage onGoHome={goHome}/>
+             : LEGAL_TITLES[toolId] ? <LegalPage page={toolId} onNavigate={go} {...shared}/>
+             : Page  ? <Page {...shared} {...fileProps}/>
+             : <GenericTool key={toolId} toolId={toolId} onSelectTool={go} {...shared} {...fileProps}/>}
+          </Suspense>
+        </PageErrorBoundary>
       </main>
       {palette && <CommandPalette onClose={() => setPalette(false)} onSelect={id => go(id)}/>}
       {history && <FileHistory onClose={() => setHistory(false)}/>}

@@ -21,7 +21,6 @@ import { inspectWordDocument, evaluatePreselection } from '../utils/wordInspecti
 import WordToPdfTool from '../features/word-to-pdf/ui/WordToPdfTool'
 import PdfToWordTool from '../features/pdf-to-word/ui/PdfToWordTool'
 import { docxToPdfAccurate, isWasmEngineCached, isCrossOriginIsolated, warmEngine, canWarmEngine } from '../utils/libreofficeWasm'
-import axios from 'axios'
 import { clientImagesToPdf, applyPageModifications, clientOrganize, pageSelected } from '../utils/editClient'
 
 const CONFIGS = {
@@ -158,9 +157,11 @@ function UnifiedPageGrid({ file, toolId, selectedPages, onSelectionChange, onPag
 
   useEffect(() => {
     if (!file) { setThumbs([]); return }
+    let cancelled = false
     setLoading(true); setThumbs([])
     let first = true
     getThumbnailsProgressive(file, (thumb) => {
+      if (cancelled) return
       if (first) { setLoading(false); first = false }
       if (thumb.img) setThumbs(prev => {
         const next = [...prev, thumb]
@@ -168,7 +169,8 @@ function UnifiedPageGrid({ file, toolId, selectedPages, onSelectionChange, onPag
         onTotalPages?.(next.length)
         return next
       })
-    }, 5).catch(() => setLoading(false))
+    }, 5).catch(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
   }, [file])
 
   const toggle = (page) => {

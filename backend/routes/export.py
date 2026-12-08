@@ -15,8 +15,11 @@ def ensure_noto():
     for p,u in [(NOTO,"https://github.com/google/fonts/raw/main/ofl/notosans/NotoSans-Regular.ttf"),
                 (NOTO_BOLD,"https://github.com/google/fonts/raw/main/ofl/notosans/NotoSans-Bold.ttf")]:
         if not p.exists():
-            try: urllib.request.urlretrieve(u, str(p))
-            except: pass
+            try:
+                with urllib.request.urlopen(u, timeout=5) as resp, open(p, "wb") as out:
+                    out.write(resp.read())
+            except Exception:
+                pass
 
 def get_font(bold):
     p = NOTO_BOLD if bold else NOTO
@@ -33,6 +36,8 @@ def apply_changes(original_pdf, sections, output_path):
             changed.setdefault(p, []).append(b)
 
     for pn, pblocks in changed.items():
+        if not isinstance(pn, int) or not (1 <= pn <= len(doc)):
+            continue
         page = doc[pn-1]
         for b in pblocks:
             x0   = float(b["x0"])

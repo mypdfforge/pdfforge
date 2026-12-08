@@ -195,7 +195,7 @@ export default function MergeToolPage({ onBack, initialFiles, organize = false, 
   pagesRef.current = pages
   const closeZoom = useCallback(() => setZoom(null), [])
   const setManualFlag = useCallback(v => { manualRef.current = v; setManual(v) }, [])
-  useEffect(() => () => stopRef.current?.(), [])
+  useEffect(() => () => { stopRef.current?.(); filesRef.current.forEach(f => dropDoc(f.id)) }, [])
 
   // ── Add files ──
   const onDrop = useCallback(async accepted => {
@@ -358,7 +358,7 @@ export default function MergeToolPage({ onBack, initialFiles, organize = false, 
   const fileMap  = useMemo(() => new Map(files.map((f, i) => [f.id, { ...f, n:i + 1 }])), [files])
   const nums     = useMemo(() => { let n = 0; const m = {}; for (const p of pages) if (!p.deleted) m[p.id] = ++n; return m }, [pages])
   const liveCnt  = Object.keys(nums).length
-  const estSize  = useMemo(() => files.reduce((s, f) => s + f.size * pages.filter(p => p.fileId === f.id && !p.deleted).length / f.count, 0), [files, pages])
+  const estSize  = useMemo(() => files.reduce((s, f) => s + (f.count > 0 ? f.size * pages.filter(p => p.fileId === f.id && !p.deleted).length / f.count : 0), 0), [files, pages])
 
   const run = async (separate = false) => {
     setState('loading'); setPct(0)
@@ -395,7 +395,9 @@ export default function MergeToolPage({ onBack, initialFiles, organize = false, 
         <aside className={`mp-side${isFilesOpen ? ' open' : ''}`}>
           {/* Mobile expandable strip (shown when files exist) */}
           {files.length > 0 && (
-            <div className="mp-files-bar" onClick={() => setFilesOpen(o => !o)}>
+            <div className="mp-files-bar" role="button" tabIndex={0} aria-expanded={isFilesOpen}
+              onClick={() => setFilesOpen(o => !o)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFilesOpen(o => !o) } }}>
               <div style={{ display:'flex', alignItems:'center', gap:8, flex:1, minWidth:0 }}>
                 <FileText size={15} color="var(--brand)" style={{ flexShrink:0 }}/>
                 <span style={{ fontSize:13, fontWeight:600, color:'var(--text)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>

@@ -164,7 +164,7 @@ def extract_blocks(pdf_path):
 
 @router.post("")
 async def upload(file: UploadFile = File(...)):
-    if not file.filename.lower().endswith(".pdf"):
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(400, "Only PDF files accepted.")
 
     _cleanup_expired_sessions()

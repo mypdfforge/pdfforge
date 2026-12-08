@@ -15,15 +15,9 @@ export default defineConfig({
     },
   },
   define: {
-    'import.meta.env.VITE_API_URL': JSON.stringify(
-      process.env.VITE_API_URL || 'https://mypdfforge.onrender.com/api'
-    ),
     'import.meta.env.VITE_BRAIN_URL': JSON.stringify(
       process.env.VITE_BRAIN_URL || ''
     ),
-    'import.meta.env.VITE_OCR_SPACE_API_KEY': JSON.stringify(
-      process.env.VITE_OCR_SPACE_API_KEY || ''
-    )
   },
   server: {
     fs: {

@@ -53,6 +53,23 @@ const loadAutoTable  = () => import('jspdf-autotable').then(m => m.default || m.
 const loadHtml2Canvas= () => import('html2canvas').then(m => m.default)
 const loadMammoth    = () => import('mammoth').then(m => m.default ?? m)
 const loadJSZip      = () => import('jszip').then(m => m.default ?? m)
+
+// Strip executable tags/attributes before mounting converted HTML into an offscreen host
+function sanitizeHtmlFragment(rawHtml) {
+  if (!rawHtml || typeof DOMParser === 'undefined') return String(rawHtml || '')
+  const doc = new DOMParser().parseFromString(String(rawHtml), 'text/html')
+  for (const el of doc.querySelectorAll('script, iframe, object, embed, link, meta')) el.remove()
+  for (const el of doc.body.querySelectorAll('*')) {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase()
+      const val = attr.value.trim().toLowerCase()
+      if (name.startsWith('on') || ((name === 'href' || name === 'src' || name === 'xlink:href') && /^(javascript|vbscript|data:text\/html):/.test(val))) {
+        el.removeAttribute(attr.name)
+      }
+    }
+  }
+  return doc.body.innerHTML
+}
 const loadPdfLib     = () => import('@cantoo/pdf-lib').then(m => m)
 const loadDocxPreview = () => import('docx-preview').then(m => m.renderAsync ? m : (m.default || m))
 
@@ -760,44 +777,45 @@ export async function wordToPdf(file, onProgress) {
     blockquote { border-left:3px solid #cbd5e1; padding-left:12px; color:#555; margin:8px 0; }
   `
   host.appendChild(style)
-  host.innerHTML += html
+  host.innerHTML += sanitizeHtmlFragment(html)
   document.body.appendChild(host)
 
-  await tick()
-  const totalHeight = host.scrollHeight
-  const pageCount = Math.ceil(totalHeight / A4_PX_H)
-
   const jspdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' })
-  const MM_PER_PX = 210 / A4_PX_W
-
-  for (let page = 0; page < pageCount; page++) {
+  try {
     await tick()
-    const yOffset = page * A4_PX_H
+    const totalHeight = host.scrollHeight
+    const pageCount = Math.ceil(totalHeight / A4_PX_H)
+    const MM_PER_PX = 210 / A4_PX_W
 
-    const canvas = await h2c(host, {
-      scale: 2,
-      x: 0,
-      y: yOffset,
-      width: A4_PX_W,
-      height: Math.min(A4_PX_H, totalHeight - yOffset),
-      windowWidth: A4_PX_W,
-      backgroundColor: '#ffffff',
-      useCORS: false,
-      allowTaint: false,
-      logging: false,
-    })
+    for (let page = 0; page < pageCount; page++) {
+      await tick()
+      const yOffset = page * A4_PX_H
 
-    if (page > 0) jspdf.addPage()
+      const canvas = await h2c(host, {
+        scale: 2,
+        x: 0,
+        y: yOffset,
+        width: A4_PX_W,
+        height: Math.min(A4_PX_H, totalHeight - yOffset),
+        windowWidth: A4_PX_W,
+        backgroundColor: '#ffffff',
+        useCORS: false,
+        allowTaint: false,
+        logging: false,
+      })
 
-    const imgData = canvas.toDataURL('image/jpeg', 0.95)
-    const sliceHeightMm = (canvas.height / 2) * MM_PER_PX
-    jspdf.addImage(imgData, 'JPEG', 0, 0, 210, sliceHeightMm, undefined, 'FAST')
+      if (page > 0) jspdf.addPage()
 
-    canvas.width = 0; canvas.height = 0
-    onProgress?.({ done: page + 1, total: pageCount })
+      const imgData = canvas.toDataURL('image/jpeg', 0.95)
+      const sliceHeightMm = (canvas.height / 2) * MM_PER_PX
+      jspdf.addImage(imgData, 'JPEG', 0, 0, 210, sliceHeightMm, undefined, 'FAST')
+
+      canvas.width = 0; canvas.height = 0
+      onProgress?.({ done: page + 1, total: pageCount })
+    }
+  } finally {
+    document.body.removeChild(host)
   }
-
-  document.body.removeChild(host)
   return { data: jspdf.output('blob') }
 }
 
@@ -1227,36 +1245,38 @@ export async function pptxToPdf(file, onProgress) {
   host.style.cssText = `position:fixed;top:-9999px;left:-9999px;width:${SLIDE_W}px;height:${SLIDE_H}px;overflow:hidden;`
   document.body.appendChild(host)
 
-  for (let i = 0; i < slideFiles.length; i++) {
-    await tick()
-    const xmlText = await zip.files[slideFiles[i]].async('string')
-    const slide = parsePptxSlideXml(xmlText, slideW, slideH)
+  try {
+    for (let i = 0; i < slideFiles.length; i++) {
+      await tick()
+      const xmlText = await zip.files[slideFiles[i]].async('string')
+      const slide = parsePptxSlideXml(xmlText, slideW, slideH)
 
-    // Slide-level background
-    let slideBg = globalBg
+      // Slide-level background
+      let slideBg = globalBg
 
-    host.innerHTML = slideToHtml(slide, slideBg, SLIDE_W, SLIDE_H)
+      host.innerHTML = sanitizeHtmlFragment(slideToHtml(slide, slideBg, SLIDE_W, SLIDE_H))
 
-    const canvas = await h2c(host, {
-      scale: 1.5,
-      width: SLIDE_W,
-      height: SLIDE_H,
-      backgroundColor: slideBg,
-      useCORS: false,
-      allowTaint: false,
-      logging: false,
-    })
+      const canvas = await h2c(host, {
+        scale: 1.5,
+        width: SLIDE_W,
+        height: SLIDE_H,
+        backgroundColor: slideBg,
+        useCORS: false,
+        allowTaint: false,
+        logging: false,
+      })
 
-    if (i > 0) jspdf.addPage([pageW_mm, pageH_mm], orientation)
+      if (i > 0) jspdf.addPage([pageW_mm, pageH_mm], orientation)
 
-    const imgData = canvas.toDataURL('image/jpeg', 0.92)
-    jspdf.addImage(imgData, 'JPEG', 0, 0, pageW_mm, pageH_mm, undefined, 'FAST')
+      const imgData = canvas.toDataURL('image/jpeg', 0.92)
+      jspdf.addImage(imgData, 'JPEG', 0, 0, pageW_mm, pageH_mm, undefined, 'FAST')
 
-    canvas.width = 0; canvas.height = 0
-    onProgress?.({ done: i + 1, total: slideFiles.length })
+      canvas.width = 0; canvas.height = 0
+      onProgress?.({ done: i + 1, total: slideFiles.length })
+    }
+  } finally {
+    document.body.removeChild(host)
   }
-
-  document.body.removeChild(host)
   return { data: jspdf.output('blob') }
 }
 
@@ -1848,7 +1868,7 @@ export async function xlsxToPdf(file, onProgress) {
           globalPageCount++
 
           // Render HTML page
-          host.innerHTML = renderSheetPageHtml({
+          host.innerHTML = sanitizeHtmlFragment(renderSheetPageHtml({
             sheetName,
             titleBanner,
             isFirstPage,
@@ -1861,7 +1881,7 @@ export async function xlsxToPdf(file, onProgress) {
             tileLabel,
             totalCols: numCols,
             totalDataRows: dataRows.length
-          })
+          }))
 
           // Offscreen font readiness check
           if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
@@ -2008,6 +2028,7 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
   }
 
   const iframe = document.createElement('iframe')
+  iframe.setAttribute('sandbox', 'allow-same-origin')
   iframe.style.cssText = `
     position: fixed; top: -9999px; left: -9999px;
     width: ${VP_W}px; height: ${VP_H}px; border: none;
@@ -2015,15 +2036,16 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
   `
   document.body.appendChild(iframe)
 
-  const iDoc = iframe.contentDocument || iframe.contentWindow?.document
-  if (!iDoc) {
-    document.body.removeChild(iframe)
-    throw new Error('Unable to initialize conversion environment in browser.')
-  }
+  let jspdf
+  try {
+    const iDoc = iframe.contentDocument || iframe.contentWindow?.document
+    if (!iDoc) {
+      throw new Error('Unable to initialize conversion environment in browser.')
+    }
 
-  iDoc.open()
-  iDoc.write(safeHtml)
-  iDoc.close()
+    iDoc.open()
+    iDoc.write(safeHtml)
+    iDoc.close()
 
   if (iDoc.fonts && iDoc.fonts.ready) {
     try {
@@ -2060,8 +2082,6 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
   const marginMm = Number(margin) || 0
   const printW_mm = Math.max(10, pageW_mm - (marginMm * 2))
   const printH_mm = Math.max(10, pageH_mm - (marginMm * 2))
-
-  let jspdf
 
   // Case A: User selected Single Continuous Page (whole webpage on one long canvas)
   if (format === 'single') {
@@ -2192,8 +2212,9 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
       onProgress?.({ done: page + 1, total: pageCount })
     }
   }
-
-  document.body.removeChild(iframe)
+  } finally {
+    document.body.removeChild(iframe)
+  }
 
   return { data: jspdf.output('blob') }
 }

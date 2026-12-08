@@ -26,10 +26,10 @@ def _ip(scope):
     h = dict(scope["headers"])
     cf_ip = h.get(b"cf-connecting-ip")
     if cf_ip:
-        return cf_ip.decode().strip()
+        return cf_ip.decode("utf-8", "replace").strip()
     xff = h.get(b"x-forwarded-for")
     if xff:
-        return xff.decode().split(",")[-1].strip()
+        return xff.decode("utf-8", "replace").split(",")[-1].strip()
     return scope["client"][0] if scope.get("client") else "unknown"
 
 
@@ -49,9 +49,12 @@ class LimitsMiddleware:
 
         now, ip, path = time.time(), _ip(scope), scope["path"]
 
-        if len(self.hits) > 10000:  # prune idle keys
-            for k in [k for k, v in self.hits.items() if not v]:
+        if len(self.hits) > 10000:  # prune expired/idle keys
+            for k in [k for k, v in self.hits.items() if not v or v[-1] <= now - 86400]:
                 del self.hits[k]
+            if len(self.hits) > 10000:
+                for k in list(self.hits.keys())[:len(self.hits) - 10000]:
+                    del self.hits[k]
 
         checks = [((ip, "gen"), GEN_PER_MIN, 60)]
         if path.startswith("/api/ai"):

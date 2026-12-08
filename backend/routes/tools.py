@@ -1,12 +1,16 @@
-import os, tempfile, shutil, base64
+import os, tempfile, shutil, base64, secrets
 from pathlib import Path
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.background import BackgroundTask
 from typing import List, Optional
 import fitz
 from services.safe_paths import safe_join
 
 router = APIRouter()
+
+def _file_resp(path: str, tmp: str, media_type: str, filename: str) -> FileResponse:
+    return FileResponse(path, media_type=media_type, filename=filename, background=BackgroundTask(shutil.rmtree, tmp, True))
 
 import math
 
@@ -63,7 +67,7 @@ async def merge(files: List[UploadFile] = File(...)):
         with open(p,"wb") as fp: shutil.copyfileobj(f.file,fp)
         doc = fitz.open(p); result.insert_pdf(doc); doc.close()
     result.save(out); result.close()
-    return FileResponse(out, media_type="application/pdf", filename="merged.pdf")
+    return _file_resp(out, tmp, "application/pdf", "merged.pdf")
 
 # ── SPLIT ──────────────────────────────────────────────────────────────
 @router.post("/split")
@@ -80,7 +84,7 @@ async def split(file: UploadFile = File(...), pages: str = Form(...)):
             n=int(part)-1
             if 0<=n<doc.page_count: result.insert_pdf(doc,from_page=n,to_page=n)
     result.save(out); result.close(); doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="split.pdf")
+    return _file_resp(out, tmp, "application/pdf", "split.pdf")
 
 # ── EXTRACT ────────────────────────────────────────────────────────────
 @router.post("/extract")
@@ -94,7 +98,7 @@ async def extract(file: UploadFile = File(...), pages: str = Form(...)):
             n=int(p)-1
             if 0<=n<doc.page_count: result.insert_pdf(doc,from_page=n,to_page=n)
     result.save(out); result.close(); doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="extracted.pdf")
+    return _file_resp(out, tmp, "application/pdf", "extracted.pdf")
 
 # ── ROTATE ─────────────────────────────────────────────────────────────
 @router.post("/rotate")
@@ -106,7 +110,7 @@ async def rotate(file: UploadFile = File(...), degrees: int = Form(90), pages: s
     for n in pl:
         if 0<=n<doc.page_count: doc[n].set_rotation(degrees)
     doc.save(out); doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="rotated.pdf")
+    return _file_resp(out, tmp, "application/pdf", "rotated.pdf")
 
 # ── ROTATE VISUAL (per-page rotation map) ─────────────────────────────
 @router.post("/rotate-visual")
@@ -132,7 +136,7 @@ async def rotate_visual(
             doc[page.number].set_rotation(deg)
     doc.save(out, garbage=4, deflate=True)
     doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="rotated.pdf")
+    return _file_resp(out, tmp, "application/pdf", "rotated.pdf")
 
 # ── DELETE PAGES ───────────────────────────────────────────────────────
 @router.post("/delete-pages")
@@ -144,7 +148,7 @@ async def delete_pages(file: UploadFile = File(...), pages: str = Form(...)):
     for n in nums:
         if 0<=n<doc.page_count: doc.delete_page(n)
     doc.save(out); doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="output.pdf")
+    return _file_resp(out, tmp, "application/pdf", "output.pdf")
 
 # ── COMPRESS ───────────────────────────────────────────────────────────
 @router.post("/compress")
@@ -199,7 +203,7 @@ async def compress(file: UploadFile = File(...)):
         doc.close()
 
     await asyncio.to_thread(_do_compress, src, out)
-    return FileResponse(out, media_type="application/pdf", filename="compressed.pdf")
+    return _file_resp(out, tmp, "application/pdf", "compressed.pdf")
 
 # ── WATERMARK HELPERS ──────────────────────────────────────────────────
 def _resolve_text(text: str, page_num: int) -> str:
@@ -358,7 +362,7 @@ async def watermark(
     except Exception as e:
         shutil.rmtree(tmp, ignore_errors=True)
         raise HTTPException(500, f"Watermark failed: {str(e)}")
-    return FileResponse(out, media_type="application/pdf", filename="watermarked.pdf")
+    return _file_resp(out, tmp, "application/pdf", "watermarked.pdf")
 
 # ── STAMP (FIXEDreturn FileResponse(out, media_type="application/pdf", filename="watermarked.pdf")
 
@@ -422,7 +426,7 @@ async def stamp(
         page.insert_text(fitz.Point(tx, ty), stamp_text, fontsize=font_size, color=color)
 
     doc.save(out, garbage=4, deflate=True); doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="stamped.pdf")
+    return _file_resp(out, tmp, "application/pdf", "stamped.pdf")
 
 # ── STAMP PREVIEW ──────────────────────────────────────────────────────
 @router.post("/stamp/preview")
@@ -537,7 +541,7 @@ async def add_page_numbers(file: UploadFile = File(...), position: str = Form("b
         y = ph-25 if "bottom" in position else 25
         page.insert_text(fitz.Point(x,y), label, fontsize=9, color=(0.4,0.4,0.4))
     doc.save(out); doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="numbered.pdf")
+    return _file_resp(out, tmp, "application/pdf", "numbered.pdf")
 
 # ── PDF TO IMAGES ──────────────────────────────────────────────────────
 @router.post("/pdf-to-images")
@@ -551,7 +555,7 @@ async def pdf_to_images(file: UploadFile = File(...)):
             pix = page.get_pixmap(matrix=mat)
             zf.writestr(f"page_{i+1}.png", pix.tobytes("png"))
     doc.close()
-    return FileResponse(zp, media_type="application/zip", filename="pdf_images.zip")
+    return _file_resp(zp, tmp, "application/zip", "pdf_images.zip")
 
 # ── IMAGE TO PDF ───────────────────────────────────────────────────────
 @router.post("/image-to-pdf")
@@ -564,7 +568,7 @@ async def image_to_pdf(files: List[UploadFile] = File(...)):
         page = doc.new_page(width=595, height=842)
         page.insert_image(fitz.Rect(0,0,595,842), filename=path)
     doc.save(out); doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="from_images.pdf")
+    return _file_resp(out, tmp, "application/pdf", "from_images.pdf")
 
 # ── PDF TO WORD (txt-based) ────────────────────────────────────────────
 @router.post("/pdf-to-word")
@@ -674,10 +678,10 @@ async def pdf_to_word(file: UploadFile = File(...)):
 
     doc_pdf.close()
     word_doc.save(out)
-    return FileResponse(
-        out,
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        filename="converted.docx"
+    return _file_resp(
+        out, tmp,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "converted.docx"
     )
 
 # ── WORD TO PDF ────────────────────────────────────────────────────────
@@ -710,7 +714,7 @@ async def word_to_pdf(file: UploadFile = File(...)):
         y += lh
 
     pdf_doc.save(out); pdf_doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="converted.pdf")
+    return _file_resp(out, tmp, "application/pdf", "converted.pdf")
 
 # ── PROTECT ────────────────────────────────────────────────────────────
 @router.post("/protect")
@@ -720,9 +724,9 @@ async def protect(file: UploadFile = File(...), password: str = Form(...)):
     doc = fitz.open(src)
     perm = fitz.PDF_PERM_PRINT | fitz.PDF_PERM_COPY
     # AES-128 is ~4x faster than AES-256 on low-CPU servers, still fully secure
-    doc.save(out, encryption=fitz.PDF_ENCRYPT_AES_128, user_pw=password, owner_pw=password+"_owner", permissions=perm)
+    doc.save(out, encryption=fitz.PDF_ENCRYPT_AES_128, user_pw=password, owner_pw=secrets.token_hex(16), permissions=perm)
     doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="protected.pdf")
+    return _file_resp(out, tmp, "application/pdf", "protected.pdf")
 
 # ── UNLOCK ─────────────────────────────────────────────────────────────
 @router.post("/unlock")
@@ -732,7 +736,7 @@ async def unlock(file: UploadFile = File(...), password: str = Form(...)):
     doc = fitz.open(src)
     if doc.authenticate(password):
         doc.save(out, encryption=fitz.PDF_ENCRYPT_NONE, garbage=1, deflate=True); doc.close()
-        return FileResponse(out, media_type="application/pdf", filename="unlocked.pdf")
+        return _file_resp(out, tmp, "application/pdf", "unlocked.pdf")
     doc.close(); raise HTTPException(400,"Incorrect password.")
 
 # ── REDACT ─────────────────────────────────────────────────────────────
@@ -769,63 +773,73 @@ async def redact(
     with open(src, "wb") as f:
         shutil.copyfileobj(file.file, f)
 
+    def _search_areas(page, raw: str, case_sensitive: bool, whole_word: bool):
+        areas = page.search_for(raw, quads=False)
+        if not (case_sensitive or whole_word):
+            return areas
+        pattern = _re.compile(
+            (r"\b" + _re.escape(raw) + r"\b") if whole_word else _re.escape(raw),
+            0 if case_sensitive else _re.IGNORECASE,
+        )
+        verified = []
+        for rect in areas:
+            # Expand slightly horizontally to inspect adjacent word-boundary characters
+            probe = fitz.Rect(max(0, rect.x0 - 8), rect.y0 - 1, rect.x1 + 8, rect.y1 + 1)
+            snippet = page.get_textbox(probe).strip()
+            if pattern.search(snippet):
+                verified.append(rect)
+        return verified
+
     doc = fitz.open(src)
-    for page in doc:
-        for term in term_list:
-            raw = term.get("text", "").strip()
-            if not raw:
-                continue
-            case_sensitive = bool(term.get("case_sensitive", False))
-            whole_word     = bool(term.get("whole_word", False))
-
-            flags = 0 if case_sensitive else fitz.TEXT_INHIBIT_SPACES
-            # Use PyMuPDF search (case-insensitive by default via quads)
-            areas = page.search_for(raw, quads=False)
-
-            # whole-word post-filter using the page's text
-            if whole_word:
-                pattern = _re.compile(
-                    r'\b' + _re.escape(raw) + r'\b',
-                    0 if case_sensitive else _re.IGNORECASE
+    try:
+        for page in doc:
+            for term in term_list:
+                raw = term.get("text", "").strip()
+                if not raw:
+                    continue
+                areas = _search_areas(
+                    page, raw,
+                    bool(term.get("case_sensitive", False)),
+                    bool(term.get("whole_word", False)),
                 )
-                page_text = page.get_text("text")
-                if not pattern.search(page_text):
-                    areas = []
-
-            # case-sensitive post-filter (search_for is case-insensitive by default)
-            if case_sensitive:
-                # re-filter: keep only rects whose extracted text matches exactly
-                verified = []
                 for rect in areas:
-                    snippet = page.get_textbox(rect).strip()
-                    if raw in snippet:
-                        verified.append(rect)
-                areas = verified
+                    page.add_redact_annot(rect, fill=fill)
 
-            for rect in areas:
-                page.add_redact_annot(rect, fill=fill)
+            page.apply_redactions()
 
-        page.apply_redactions()
-
-    doc.save(out)
-    doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="redacted.pdf")
+        doc.save(out)
+    finally:
+        doc.close()
+    return _file_resp(out, tmp, "application/pdf", "redacted.pdf")
 
 # ── FIND & REPLACE ─────────────────────────────────────────────────────
 @router.post("/find-replace")
 async def find_replace(file: UploadFile = File(...), find: str = Form(...),
                        replace: str = Form(...), match_case: bool = Form(False), whole_word: bool = Form(False)):
+    import re as _re
     tmp = tempfile.mkdtemp(); src = safe_join(tmp, file.filename); out = os.path.join(tmp,"replaced.pdf")
     with open(src,"wb") as f: shutil.copyfileobj(file.file,f)
     doc = fitz.open(src)
-    for page in doc:
-        areas = page.search_for(find)
-        for rect in areas: page.add_redact_annot(rect, fill=(1,1,1))
-        page.apply_redactions()
-        for rect in areas:
-            page.insert_text(fitz.Point(rect.x0, rect.y1), replace, fontsize=11, color=(0,0,0))
-    doc.save(out); doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="replaced.pdf")
+    try:
+        pattern = _re.compile(
+            (r"\b" + _re.escape(find) + r"\b") if whole_word else _re.escape(find),
+            0 if match_case else _re.IGNORECASE,
+        )
+        for page in doc:
+            areas = page.search_for(find)
+            if match_case or whole_word:
+                areas = [
+                    rect for rect in areas
+                    if pattern.search(page.get_textbox(fitz.Rect(max(0, rect.x0 - 8), rect.y0 - 1, rect.x1 + 8, rect.y1 + 1)).strip())
+                ]
+            for rect in areas: page.add_redact_annot(rect, fill=(1,1,1))
+            page.apply_redactions()
+            for rect in areas:
+                page.insert_text(fitz.Point(rect.x0, rect.y1), replace, fontsize=11, color=(0,0,0))
+        doc.save(out)
+    finally:
+        doc.close()
+    return _file_resp(out, tmp, "application/pdf", "replaced.pdf")
 
 # ── REPAIR ─────────────────────────────────────────────────────────────
 @router.post("/repair")
@@ -833,7 +847,7 @@ async def repair(file: UploadFile = File(...)):
     tmp = tempfile.mkdtemp(); src = safe_join(tmp, file.filename); out = os.path.join(tmp,"repaired.pdf")
     with open(src,"wb") as f: shutil.copyfileobj(file.file,f)
     doc = fitz.open(src); doc.save(out, garbage=4, deflate=True, clean=True, linear=True); doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="repaired.pdf")
+    return _file_resp(out, tmp, "application/pdf", "repaired.pdf")
 
 # ── DUPLICATE PAGE ─────────────────────────────────────────────────────
 @router.post("/duplicate-page")
@@ -843,7 +857,7 @@ async def duplicate_page(file: UploadFile = File(...), page: int = Form(1)):
     doc = fitz.open(src); n=page-1
     if 0<=n<doc.page_count: doc.copy_page(n)
     doc.save(out); doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="duplicated.pdf")
+    return _file_resp(out, tmp, "application/pdf", "duplicated.pdf")
 
 # ── CROP (simple margins) ──────────────────────────────────────────────
 @router.post("/crop")
@@ -854,7 +868,7 @@ async def crop(file: UploadFile = File(...), left: float=Form(0), top: float=For
     for page in doc:
         r=page.rect; page.set_cropbox(fitz.Rect(r.x0+left, r.y0+top, r.x1-right, r.y1-bottom))
     doc.save(out); doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="cropped.pdf")
+    return _file_resp(out, tmp, "application/pdf", "cropped.pdf")
 
 # ── CROP VISUAL (per-page drag crop) ───────────────────────────────────
 @router.post("/crop-visual")
@@ -899,7 +913,7 @@ async def crop_visual(
 
     doc.save(out, garbage=4, deflate=True)
     doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="cropped.pdf")
+    return _file_resp(out, tmp, "application/pdf", "cropped.pdf")
 
 # ══════════════════════════════════════════════════════════════════════
 # CONVERT TO PDF
@@ -935,7 +949,7 @@ async def pptx_to_pdf(file: UploadFile = File(...)):
                     y += fs * 1.6
         y = 60
     doc.save(out); doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="converted.pdf")
+    return _file_resp(out, tmp, "application/pdf", "converted.pdf")
 
 # ── Excel → PDF ────────────────────────────────────────────────────────
 @router.post("/xlsx-to-pdf")
@@ -1060,7 +1074,7 @@ async def xlsx_to_pdf(file: UploadFile = File(...)):
         doc.save(out, garbage=4, deflate=True, clean=True)
         doc.close()
         wb.close()
-        return FileResponse(out, media_type="application/pdf", filename="converted.pdf")
+        return _file_resp(out, tmp, "application/pdf", "converted.pdf")
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"xlsx-to-pdf failed: {str(e)}")
@@ -1096,7 +1110,7 @@ async def html_to_pdf(file: UploadFile = File(...)):
         page.insert_textbox(fitz.Rect(36,36,559,805), text,
             fontname="helv", fontsize=11, color=(0,0,0))
         doc.save(out); doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="converted.pdf")
+    return _file_resp(out, tmp, "application/pdf", "converted.pdf")
 
 # ══════════════════════════════════════════════════════════════════════
 # CONVERT FROM PDF
@@ -1117,7 +1131,7 @@ async def pdf_to_jpg(file: UploadFile = File(...)):
             pix = page.get_pixmap(matrix=mat)
             zf.writestr(f"page_{i+1}.jpg", pix.tobytes("jpeg", jpg_quality=90))
     doc.close()
-    return FileResponse(zp, media_type="application/zip", filename="pdf_images_jpg.zip")
+    return _file_resp(zp, tmp, "application/zip", "pdf_images_jpg.zip")
 
 # ── PDF → PowerPoint ───────────────────────────────────────────────────
 @router.post("/pdf-to-pptx")
@@ -1146,9 +1160,9 @@ async def pdf_to_pptx(file: UploadFile = File(...)):
         slide.shapes.add_picture(img_path, 0, 0, prs.slide_width, prs.slide_height)
     doc.close()
     prs.save(out)
-    return FileResponse(out,
-        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        filename="converted.pptx")
+    return _file_resp(out, tmp,
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "converted.pptx")
 
 # ── PDF → Excel ────────────────────────────────────────────────────────
 @router.post("/pdf-to-xlsx")
@@ -1182,9 +1196,9 @@ async def pdf_to_xlsx(file: UploadFile = File(...)):
                 pass
     doc.close()
     wb.save(out)
-    return FileResponse(out,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        filename="converted.xlsx")
+    return _file_resp(out, tmp,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "converted.xlsx")
 
 # ── PDF → PDF/A ────────────────────────────────────────────────────────
 @router.post("/pdf-to-pdfa")
@@ -1198,7 +1212,7 @@ async def pdf_to_pdfa(file: UploadFile = File(...)):
     doc.save(out, garbage=4, deflate=True, clean=True, linear=True,
              encryption=fitz.PDF_ENCRYPT_NONE)
     doc.close()
-    return FileResponse(out, media_type="application/pdf", filename="converted_pdfa.pdf")
+    return _file_resp(out, tmp, "application/pdf", "converted_pdfa.pdf")
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -1258,7 +1272,7 @@ async def organize_pdf(
         shutil.rmtree(tmp, ignore_errors=True)
         raise HTTPException(500, f"Organize failed: {str(e)}")
 
-    return FileResponse(out, media_type="application/pdf", filename="organized.pdf")
+    return _file_resp(out, tmp, "application/pdf", "organized.pdf")
 
 
 # ── SIGN PDF ───────────────────────────────────────────────────────────
@@ -1314,7 +1328,7 @@ async def sign_pdf(
         shutil.rmtree(tmp, ignore_errors=True)
         raise HTTPException(500, f"Sign failed: {str(e)}")
 
-    return FileResponse(out, media_type="application/pdf", filename="signed.pdf")
+    return _file_resp(out, tmp, "application/pdf", "signed.pdf")
 
 
 # ── OCR PDF ────────────────────────────────────────────────────────────
@@ -1392,7 +1406,7 @@ async def ocr_pdf(
                         try:
                             page.insert_text(
                                 fitz.Point(x, y), word,
-                                fontsize=fs, color=(1,1,1), overlay=True
+                                fontsize=fs, render_mode=3, overlay=True
                             )
                         except Exception:
                             pass
@@ -1400,7 +1414,7 @@ async def ocr_pdf(
 
             doc.save(out, garbage=4, deflate=True)
             doc.close()
-            return FileResponse(out, media_type="application/pdf", filename="ocr_searchable.pdf")
+            return _file_resp(out, tmp, "application/pdf", "ocr_searchable.pdf")
 
         except Exception as e:
             raise HTTPException(500, f"Failed to process OCR results: {e}")
@@ -1500,7 +1514,7 @@ async def ocr_pdf(
                 try:
                     page.insert_text(
                         fitz.Point(x, y), word,
-                        fontsize=fs, color=(1,1,1), overlay=True
+                        fontsize=fs, render_mode=3, overlay=True
                     )
                 except Exception:
                     pass
@@ -1513,4 +1527,4 @@ async def ocr_pdf(
         shutil.rmtree(tmp, ignore_errors=True)
         raise HTTPException(500, f"OCR failed: {str(e)}")
 
-    return FileResponse(out, media_type="application/pdf", filename="ocr_searchable.pdf")
+    return _file_resp(out, tmp, "application/pdf", "ocr_searchable.pdf")

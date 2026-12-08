@@ -380,9 +380,11 @@ export function BatchBar({ summary, note, buttons, run }) {
 // ── zoom ─────────────────────────────────────────────────────────────────────
 export function ZoomModal({ file, pageNum, rotation = 0, onClose }) {
   const [img, setImg] = useState(null)
+  const [err, setErr] = useState(false)
   useEffect(() => {
     let off = false
-    getFullResPage(file, pageNum, 1.6).then(t => !off && setImg(t.img)).catch(() => {})
+    setImg(null); setErr(false)
+    getFullResPage(file, pageNum, 1.6).then(t => !off && setImg(t.img)).catch(() => { if (!off) setErr(true) })
     const k = e => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', k)
     return () => { off = true; window.removeEventListener('keydown', k) }
@@ -390,7 +392,8 @@ export function ZoomModal({ file, pageNum, rotation = 0, onClose }) {
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
       <button className="icon-btn" aria-label="Close" onClick={onClose} style={{ position: 'absolute', top: 16, right: 16 }}><X size={18} /></button>
-      {img ? <img src={img} alt={`Page ${pageNum}`} onClick={e => e.stopPropagation()} style={{ maxWidth: '100%', maxHeight: '100%', background: 'var(--paper)', borderRadius: 3, transform: `rotate(${rotation}deg)` }} />
+      {err ? <p style={{ color: 'var(--ink-on-accent)', fontSize: 14 }}>Could not render page {pageNum}.</p>
+           : img ? <img src={img} alt={`Page ${pageNum}`} onClick={e => e.stopPropagation()} style={{ maxWidth: '100%', maxHeight: '100%', background: 'var(--paper)', borderRadius: 3, transform: `rotate(${rotation}deg)` }} />
            : <Loader2 size={32} className="spin" color="var(--ink-on-accent)" />}
     </div>
   )

@@ -706,7 +706,7 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
       const last = flowRow(r, repState, top, page)
       const finalPage = repState.flowPage
       for (const l of lanesOut.filter((l) => l.page === r.page)) {
-        stateOf(l.index, r.page)
+        if (l.index !== undefined) stateOf(l.index, r.page)
       }
       for (const [, st] of states) {
         if (st.flowPage < finalPage) { st.flowPage = finalPage; st.carried = true; st.cursor = last.bottom; st.placed = [] }
