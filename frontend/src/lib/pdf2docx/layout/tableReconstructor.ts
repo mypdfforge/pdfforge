@@ -1,0 +1,312 @@
+import type {
+  CellBorder,
+  TableBlock,
+  TableCell,
+  TableRow,
+  TextSpan,
+  VectorLine,
+  VectorRect,
+  WordLine,
+} from '../types';
+import { assembleWordLines, buildParagraphBlocks } from './paragraphAndListBuilder';
+
+const SNAP = 1.8;
+const EDGE = 3.0;
+
+interface Seg {
+  dir: 'h' | 'v';
+  a: number;
+  b: number;
+  p: number;
+  w: number;
+  color: string;
+  dashed?: boolean;
+}
+
+function mergeCollinear(segs: VectorLine[]): Seg[] {
+  const raw: Seg[] = [];
+  for (const s of segs) {
+    if (s.isHorizontal) {
+      raw.push({ dir: 'h', a: Math.min(s.x1, s.x2), b: Math.max(s.x1, s.x2), p: (s.y1 + s.y2) / 2, w: s.lineWidth, color: s.stroke || 'A6A6A6', dashed: s.dashed });
+    } else if (s.isVertical) {
+      raw.push({ dir: 'v', a: Math.min(s.y1, s.y2), b: Math.max(s.y1, s.y2), p: (s.x1 + s.x2) / 2, w: s.lineWidth, color: s.stroke || 'A6A6A6', dashed: s.dashed });
+    }
+  }
+  const out: Seg[] = [];
+  for (const dir of ['h', 'v'] as const) {
+    const list = raw.filter((s) => s.dir === dir).sort((a, b) => a.p - b.p || a.a - b.a);
+    for (const s of list) {
+      const last = out[out.length - 1];
+      if (last && last.dir === dir && Math.abs(last.p - s.p) <= SNAP && s.a <= last.b + SNAP) {
+        last.b = Math.max(last.b, s.b);
+        last.p = (last.p + s.p) / 2;
+      } else {
+        out.push({ ...s });
+      }
+    }
+  }
+  return out;
+}
+
+function connectedComponents(segs: Seg[]): Seg[][] {
+  const parent = new Map<Seg, Seg>(segs.map((s) => [s, s]));
+  const find = (s: Seg): Seg => {
+    let r = s;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    let c = s;
+    while (parent.get(c) !== c) { const n = parent.get(c)!; parent.set(c, r); c = n; }
+    return r;
+  };
+  const H = segs.filter((s) => s.dir === 'h');
+  const V = segs.filter((s) => s.dir === 'v');
+  for (const h of H) {
+    for (const v of V) {
+      if (v.p >= h.a - EDGE && v.p <= h.b + EDGE && h.p >= v.a - EDGE && h.p <= v.b + EDGE) {
+        parent.set(find(h), find(v));
+      }
+    }
+  }
+  const groups = new Map<Seg, Seg[]>();
+  for (const s of segs) {
+    const r = find(s);
+    const arr = groups.get(r) ?? [];
+    arr.push(s);
+    groups.set(r, arr);
+  }
+  return [...groups.values()].filter((g) => {
+    const nh = g.filter((s) => s.dir === 'h').length;
+    const nv = g.filter((s) => s.dir === 'v').length;
+    return nh >= 2 && nv >= 2 && !(nh === 2 && nv === 2);
+  });
+}
+
+function clusterCoords(vals: number[], tol = SNAP): number[] {
+  const sorted = [...vals].sort((a, b) => a - b);
+  const out: Array<{ v: number; n: number }> = [];
+  for (const v of sorted) {
+    const last = out[out.length - 1];
+    if (last && Math.abs(v - last.v) <= tol) {
+      last.v = (last.v * last.n + v) / (last.n + 1);
+      last.n++;
+    } else {
+      out.push({ v, n: 1 });
+    }
+  }
+  return out.map((c) => c.v);
+}
+
+const findSegV = (segs: Seg[], x: number, y0: number, y1: number) =>
+  segs.find((s) => s.dir === 'v' && Math.abs(s.p - x) <= EDGE && s.a <= y0 + EDGE && s.b >= y1 - EDGE);
+const findSegH = (segs: Seg[], y: number, x0: number, x1: number) =>
+  segs.find((s) => s.dir === 'h' && Math.abs(s.p - y) <= EDGE && s.a <= x0 + EDGE && s.b >= x1 - EDGE);
+
+function toBorder(seg: Seg | undefined): CellBorder {
+  if (!seg) return { style: 'none', sz: 0, color: 'auto' };
+  return {
+    style: seg.dashed ? 'dashed' : 'single',
+    sz: Math.max(4, Math.min(24, Math.round(seg.w * 8))),
+    color: seg.color || 'A6A6A6',
+  };
+}
+
+export interface TableReconstructionResult {
+  tables: TableBlock[];
+  remainingSpans: TextSpan[];
+}
+
+/** Reconstruct both bordered (planar graph) and borderless (whitespace projection) tables. */
+export function reconstructTables(
+  spans: TextSpan[],
+  rulingLines: VectorLine[],
+  containers: VectorRect[],
+  bodySize: number
+): TableReconstructionResult {
+  const tables: TableBlock[] = [];
+  const usedSpans = new Set<TextSpan>();
+  const usedKeys = new Set<string>();
+  const spanKey = (sp: TextSpan) => `${sp.x.toFixed(2)}|${sp.y.toFixed(2)}|${sp.text.trim()}`;
+  const markUsed = (sp: TextSpan) => { usedSpans.add(sp); usedKeys.add(spanKey(sp)); };
+
+  // 1. Bordered / Grid tables
+  const segs = mergeCollinear(rulingLines);
+  for (const grp of connectedComponents(segs)) {
+    const X = clusterCoords(grp.filter((s) => s.dir === 'v').map((s) => s.p));
+    const Y = clusterCoords(grp.filter((s) => s.dir === 'h').map((s) => s.p)); // top-down
+    const nC = X.length - 1;
+    const nR = Y.length - 1;
+    if (nC < 1 || nR < 1 || (nC === 1 && nR === 1)) continue;
+
+    const gridSpans: TextSpan[] = [];
+    const xMin = X[0] - 2, xMax = X[nC] + 2, yMin = Y[0] - 2, yMax = Y[nR] + 2;
+    for (const sp of spans) {
+      const cx = sp.x + sp.w / 2, cy = sp.y + sp.h / 2;
+      if (cx >= xMin && cx <= xMax && cy >= yMin && cy <= yMax) {
+        gridSpans.push(sp);
+      }
+    }
+    if (!gridSpans.length) continue;
+
+    const occ = new Map<string, { span: number }>();
+    const rows: TableRow[] = [];
+    for (let r = 0; r < nR; r++) {
+      const yTop = Y[r], yBot = Y[r + 1];
+      const cells: TableCell[] = [];
+      let c = 0;
+      while (c < nC) {
+        const o = occ.get(`${r}:${c}`);
+        if (o) {
+          cells.push({ blocks: [], text: '', columnSpan: o.span, vMerge: 'continue' });
+          c += o.span;
+          continue;
+        }
+        let c2 = c + 1;
+        while (c2 < nC && !findSegV(grp, X[c2], yTop, yBot)) c2++;
+        let r2 = r + 1;
+        while (r2 < nR && !findSegH(grp, Y[r2], X[c], X[c2])) r2++;
+        const span = c2 - c;
+        if (r2 - r > 1) {
+          for (let rr = r + 1; rr < r2; rr++) {
+            for (let cc = c; cc < c2; cc++) occ.set(`${rr}:${cc}`, { span });
+          }
+        }
+
+        const cx0 = X[c], cx1 = X[c2], cy0 = yTop, cy1 = Y[r2];
+        const cellSpans = gridSpans.filter((sp) => {
+          const sx = sp.x + sp.w / 2, sy = sp.y + sp.h / 2;
+          return sx >= cx0 - 2 && sx <= cx1 + 2 && sy >= cy0 - 2 && sy <= cy1 + 2;
+        });
+        cellSpans.forEach((sp) => usedSpans.add(sp));
+
+        const cellLines = assembleWordLines(cellSpans);
+        const cellBlocks = buildParagraphBlocks(cellLines, cx1 - cx0, bodySize);
+        const fillRect = containers.find(
+          (rc) =>
+            rc.fill &&
+            rc.fill !== 'FFFFFF' &&
+            rc.x <= cx0 + 4 &&
+            rc.x + rc.w >= cx1 - 4 &&
+            rc.y <= cy0 + 4 &&
+            rc.y + rc.h >= cy1 - 4
+        );
+
+        cells.push({
+          blocks: cellBlocks,
+          text: cellLines.map((l) => l.text).join(' ').trim(),
+          columnSpan: span,
+          vMerge: r2 - r > 1 ? 'restart' : undefined,
+          fill: fillRect?.fill ?? null,
+          vAlign: 'center',
+          borders: {
+            top: toBorder(findSegH(grp, cy0, cx0, cx1)),
+            bottom: toBorder(findSegH(grp, cy1, cx0, cx1)),
+            left: toBorder(findSegV(grp, cx0, cy0, cy1)),
+            right: toBorder(findSegV(grp, cx1, cy0, cy1)),
+          },
+          paddingPt: { top: 3, bottom: 3, left: 5, right: 5 },
+        });
+        c = c2;
+      }
+      rows.push({ cells, heightPt: Math.max(12, yBot - yTop), isHeader: r === 0 });
+    }
+
+    tables.push({
+      type: 'table',
+      x: X[0],
+      y: Y[0],
+      w: Math.max(1, X[nC] - X[0]),
+      h: Math.max(1, Y[nR] - Y[0]),
+      colWidthsPt: Array.from({ length: nC }, (_, i) => Math.max(18, X[i + 1] - X[i])),
+      rows,
+      borderless: false,
+    });
+  }
+
+  // 2. Borderless / Whitespace tables on remaining spans
+  const leftOver = spans.filter((sp) => !usedSpans.has(sp));
+  const wsLines = assembleWordLines(leftOver);
+  const splitRowSegments = (l: WordLine) => {
+    const segsRow: Array<{ x0: number; x1: number; spans: TextSpan[]; text: string }> = [];
+    const sorted = [...l.spans].sort((a, b) => a.x - b.x);
+    for (const sp of sorted) {
+      const last = segsRow[segsRow.length - 1];
+      if (last && sp.x - last.x1 < 10) {
+        last.spans.push(sp);
+        last.x1 = Math.max(last.x1, sp.x + sp.w);
+        last.text += sp.text;
+      } else {
+        segsRow.push({ x0: sp.x, x1: sp.x + sp.w, spans: [sp], text: sp.text.trim() });
+      }
+    }
+    return segsRow;
+  };
+
+  let i = 0;
+  while (i < wsLines.length) {
+    const seg0 = splitRowSegments(wsLines[i]);
+    if (seg0.length < 2) { i++; continue; }
+
+    let j = i + 1;
+    const bandRows: Array<{ line: WordLine; segs: ReturnType<typeof splitRowSegments> }> = [{ line: wsLines[i], segs: seg0 }];
+    while (j < wsLines.length) {
+      const dy = wsLines[j].y - (wsLines[j - 1].y + wsLines[j - 1].h);
+      const segJ = splitRowSegments(wsLines[j]);
+      if (dy > 24 || segJ.length < 2) break;
+      bandRows.push({ line: wsLines[j], segs: segJ });
+      j++;
+    }
+
+    if (bandRows.length >= 3) {
+      const colXs = clusterCoords(bandRows.flatMap((r) => r.segs.map((s) => s.x0)), 14);
+      if (colXs.length >= 2 && colXs.length <= 10) {
+        const nC = colXs.length;
+        const rows: TableRow[] = bandRows.map((br, rIdx) => {
+          const cells: TableCell[] = Array.from({ length: nC }, () => ({
+            blocks: [],
+            text: '',
+            columnSpan: 1,
+            paddingPt: { top: 3, bottom: 3, left: 5, right: 5 },
+          }));
+          for (const sg of br.segs) {
+            sg.spans.forEach((sp) => markUsed(sp));
+            let bestC = 0, bestD = Infinity;
+            for (let c = 0; c < nC; c++) {
+              const d = Math.abs(colXs[c] - sg.x0);
+              if (d < bestD) { bestD = d; bestC = c; }
+            }
+            const cLines = assembleWordLines(sg.spans);
+            cells[bestC].blocks.push(...buildParagraphBlocks(cLines, 120, bodySize));
+            cells[bestC].text = (cells[bestC].text + ' ' + sg.text).trim();
+          }
+          return { cells, isHeader: rIdx === 0 };
+        });
+
+        const x0 = Math.min(...bandRows.map((r) => r.line.x));
+        const x1 = Math.max(...bandRows.map((r) => r.line.xEnd));
+        const y0 = bandRows[0].line.y;
+        const y1 = bandRows[bandRows.length - 1].line.y + bandRows[bandRows.length - 1].line.h;
+        const colWidthsPt = colXs.map((cx, idx) =>
+          Math.max(24, (idx + 1 < nC ? colXs[idx + 1] : x1) - cx)
+        );
+
+        tables.push({
+          type: 'table',
+          x: x0,
+          y: y0,
+          w: Math.max(1, x1 - x0),
+          h: Math.max(1, y1 - y0),
+          colWidthsPt,
+          rows,
+          borderless: true,
+        });
+        i = j;
+        continue;
+      }
+    }
+    i++;
+  }
+
+  return {
+    tables,
+    remainingSpans: spans.filter((sp) => !usedSpans.has(sp) && !usedKeys.has(spanKey(sp))),
+  };
+}

@@ -185,7 +185,7 @@ export async function analyzePage(pdf, pageNum, ctx) {
     // 3. reading order
     let lines = null
     if (layout) {
-      try { lines = segmentIntoColumns(items, model.spaceW) } catch (e) {
+      try { lines = segmentIntoColumns(items, model.spaceW, model.spaceH) } catch (e) {
         warn(pageNum, 'COLUMNS_FAILED', `Page ${pageNum}: column detection failed; used line grouping.`)
       }
     }

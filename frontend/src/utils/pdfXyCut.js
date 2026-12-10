@@ -34,7 +34,7 @@ function hCut(bs, medH) {
   for (let i = 0; i < s.length - 1; i++) {
     run = Math.max(run, s[i].y1);
     const gap = s[i + 1].y0 - run;
-    if (gap >= Math.max(medH, 6) && gap > bestGap) { bestGap = gap; best = i + 1; }
+    if (gap >= Math.max(medH * 1.4, 14) && gap > bestGap) { bestGap = gap; best = i + 1; }
   }
   return best ? [s.slice(0, best), s.slice(best)] : null;
 }
@@ -79,6 +79,11 @@ export function looksLikeTableBand(segs, rowCount) {
 }
 function cut(bs, medH, depth) {
   if (bs.length <= 1 || depth > MAX_DEPTH) return [...bs].sort((a, b) => a.y0 - b.y0);
+  const rows = new Set(bs.map(b => b.g.parent));
+  if (rows.size === 1 || looksLikeTableBand(bs.map(b => b.g), rows.size)) {
+    for (const b of bs) b._keepParent = true;
+    return [...bs].sort((a, b) => a.y0 - b.y0);
+  }
   const h = hCut(bs, medH);
   if (h) return [...cut(h[0], medH, depth + 1), ...cut(h[1], medH, depth + 1)];
   const sp = spanning(bs);
@@ -115,9 +120,13 @@ export function reorderLinesByColumns(lines, { pageWidth, pageHeight, makeSubLin
   const medH = [...lines].map(l => l.size || 10).sort((a, b) => a - b)[Math.floor(lines.length / 2)] || 12;
   const ordered = cut(boxes, medH, 0);
   const out = [];
+  const seenParent = new Set();
   for (const b of ordered) {
     const parent = owner.get(b.g);
-    out.push(b.g.items.length === (parent.items || []).length ? parent : makeSubLine(parent, b.g.items));
+    if (b.g.items.length === (parent.items || []).length) out.push(parent);
+    else if (b._keepParent) {
+      if (!seenParent.has(parent)) { seenParent.add(parent); out.push(parent); }
+    } else out.push(makeSubLine(parent, b.g.items));
   }
   return out;
 }

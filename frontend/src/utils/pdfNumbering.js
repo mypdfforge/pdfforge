@@ -14,10 +14,11 @@ export function parseListMarker(text, indentPt = 0, levelPt = 18) {
   const t = String(text || '').replace(/^[\s\u00A0]+/, '');
   const indentLevel = Math.min(8, Math.max(0, Math.round(indentPt / levelPt)));
   if (t && BULLETS.has(t[0])) return { kind: 'bullet', marker: t[0], level: indentLevel, parts: null, fmt: 'bullet' };
-  const legal = t.match(/^(\d+(?:\.\d+)*(?:\.[a-zA-Z])?)[.)]?\s+/);
+  const legal = t.match(/^(?:(\d+(?:\.\d+)+(?:\.[a-zA-Z])?)[.)]?|(\d+)[.)])\s+/);
   if (legal) {
-    const parts = legal[1].split('.');
-    return { kind: 'number', marker: legal[1], level: Math.min(8, parts.length - 1), parts, fmt: fmtOf(parts[parts.length - 1]) };
+    const marker = legal[1] || legal[2];
+    const parts = marker.split('.');
+    return { kind: 'number', marker, level: Math.min(8, parts.length - 1), parts, fmt: fmtOf(parts[parts.length - 1]) };
   }
   const letter = t.match(/^\(?([a-zA-Z])[.)]\s+/);
   if (letter) return { kind: 'number', marker: letter[1], level: indentLevel, parts: [letter[1]], fmt: fmtOf(letter[1]) };

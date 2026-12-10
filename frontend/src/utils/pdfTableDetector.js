@@ -135,7 +135,16 @@ export function detectTableRegions(lines, pageWidth, vectorGeometry = null) {
       const calloutLines = [line];
       const adm = line.admonition;
       i++;
-      while (i < lines.length && lines[i].admonition && lines[i].admonition.type === adm.type) {
+      while (
+        i < lines.length &&
+        ((lines[i].admonition && lines[i].admonition.type === adm.type) ||
+          (!lines[i].admonition &&
+            !lines[i].isCode &&
+            Math.abs(getLineY(calloutLines[calloutLines.length - 1]) - getLineY(lines[i])) <= 20 &&
+            Math.abs((lines[i].x ?? 0) - (line.x ?? 0)) <= 12 &&
+            Math.abs((lines[i].size ?? 10) - (line.size ?? 10)) <= 1.5 &&
+            !/^(Figure\s+\d+|RIGHT COLUMN|LEFT COLUMN)/i.test(lines[i].text || '')))
+      ) {
         calloutLines.push(lines[i]);
         i++;
       }

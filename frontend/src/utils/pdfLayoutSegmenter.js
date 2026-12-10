@@ -93,6 +93,26 @@ export async function extractPageLayout(page) {
     });
   }
 
+  const anns = typeof page.getAnnotations === 'function' ? await page.getAnnotations().catch(() => []) : [];
+  for (const ann of anns || []) {
+    if (ann?.subtype !== 'Widget' || !Array.isArray(ann.rect) || ann.rect.length < 4) continue;
+    let val = '';
+    if (ann.checkBox || ann.radioButton) {
+      if (ann.fieldValue && ann.fieldValue !== 'Off') val = '✓';
+    } else if (ann.fieldValue != null) {
+      val = Array.isArray(ann.fieldValue) ? ann.fieldValue.join(', ') : String(ann.fieldValue);
+    }
+    val = sanitizeXml(normalizeText(val)).trim();
+    if (!val) continue;
+    const [ax0, ay0, ax1, ay1] = ann.rect;
+    const x = Math.min(ax0, ax1) - vx0;
+    const y = Math.min(ay0, ay1) - vy0 + Math.max(0, (Math.abs(ay1 - ay0) - 11) * 0.3);
+    const w = Math.abs(ax1 - ax0);
+    const h = Math.min(14, Math.max(9, Math.abs(ay1 - ay0) * 0.7)) || 11;
+    if (items.some((it) => it.str.trim() === val && Math.abs(it.x - x) < 20 && Math.abs(it.y - y) < 15)) continue;
+    items.push({ str: val, x, y, w, h, size: 11, fontName: 'Helvetica', isBold: false, isItalic: false });
+  }
+
   return { items, pageWidth, pageHeight };
 }
 
@@ -136,11 +156,11 @@ export function detectAdmonition(text) {
   if (!text) return null;
   const match =
     text.match(/^\s*\[(NOTE|INFO|WARNING|CRITICAL|DANGER|TIP|SUCCESS|IMPORTANT)\]\s*(.*)$/i) ||
-    text.match(/^\s*(NOTE|WARNING|CRITICAL|TIP|IMPORTANT):\s*(.*)$/i);
+    text.match(/^\s*(NOTE|WARNING|CRITICAL|TIP|IMPORTANT|KEY\s+TAKEAWAY):\s*(.*)$/i);
   if (!match) return null;
 
-  const tag = match[1].toUpperCase();
-  if (tag === 'NOTE' || tag === 'INFO') {
+  const tag = match[1].toUpperCase().replace(/\s+/g, ' ');
+  if (tag === 'NOTE' || tag === 'INFO' || tag === 'KEY TAKEAWAY') {
     return { type: 'note', color: '3B82F6', bg: 'EFF6FF' };
   }
   if (tag === 'WARNING' || tag === 'IMPORTANT') {
@@ -608,7 +628,7 @@ function createSubLine(parentLine, item) {
  * Segments a page's text items into proper reading order, detecting multi-column
  * layouts and preventing cross-column text line interleaving while preserving tables.
  */
-export function segmentIntoColumns(items, pageWidth) {
+export function segmentIntoColumns(items, pageWidth, pageHeight = 842) {
   if (!items || items.length === 0) return [];
 
   // Exclude recurring running header and footer from the body text stream
@@ -693,7 +713,7 @@ export function segmentIntoColumns(items, pageWidth) {
           text: items.map((i) => i.str).join(' '),
         };
 
-  return reorderLinesByColumns(normalizedLines, { pageWidth, pageHeight: 842, makeSubLine });
+  return reorderLinesByColumns(normalizedLines, { pageWidth, pageHeight, makeSubLine });
 }
 
 export function shouldMergeLines(cur, next) {
@@ -711,6 +731,10 @@ export function shouldMergeLines(cur, next) {
   const dy = Math.abs(cur.y - next.y);
   if (dy > Math.max(cur.size * 2.2, 28) || dy < 4) return false;
 
+  const curEnd = cur.xEnd ?? (cur.x + (cur.width || 0));
+  const nextEnd = next.xEnd ?? (next.x + (next.width || 0));
+  if (curEnd < next.x - 12 || nextEnd < cur.x - 12) return false;
+
   const curText = cur.text.trim();
   const nextText = next.text.trim();
 
@@ -723,10 +747,15 @@ export function shouldMergeLines(cur, next) {
   if (/^(Q\d+:|A:)/.test(nextText)) return false;
   if (/^\d+(\.\d+)*(\.[a-z])?\.?\s+/i.test(nextText)) return false;
   if (/^\[\d+\]/.test(nextText)) return false;
-  if (/^[•\-\*\u2022\u25AA\u25CF]/.test(nextText)) return false;
+  if (/^[•\-\*\u2022\u2023\u25E6\u2043\u2219\u25AA\u25CF\u25CB\u25A0\u25A1\u00B7]/.test(nextText) || /^\?\s+/.test(nextText)) return false;
   if (/^\[(NOTE|INFO|WARNING|CRITICAL|TIP|SUCCESS)\]/i.test(nextText)) return false;
   if (/^\([xX\s]\)/.test(nextText)) return false;
   if (/^Page\s+\d+/i.test(nextText)) return false;
+
+  const curIsList =
+    /^[•\-\*\u2022\u2023\u25E6\u2043\u2219\u25AA\u25CF\u25CB\u25A0\u25A1\u00B7?]\s+/.test(curText) ||
+    /^\d+(?:\.\d+)*[.)]\s+/.test(curText);
+  if (curIsList && (next.x <= cur.x + 2 || /^[A-Z][a-z]+(?:\s+[a-z]+){0,2}:\s/.test(nextText))) return false;
 
   // Section title continuation (e.g. Section 13 ... \n Formatting)
   if (/^Section\s+\d+:/i.test(curText)) {

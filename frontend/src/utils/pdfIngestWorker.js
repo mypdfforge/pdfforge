@@ -70,7 +70,7 @@ async function analyzePage(pdf, pageNum, lib, hist, canCanvas) {
     model.spaceH = model.vector?.space?.height ?? (page.view[3] - page.view[1]);
 
     let lines = null;
-    try { lines = segmentIntoColumns(items, model.spaceW); } catch { lines = null; }
+    try { lines = segmentIntoColumns(items, model.spaceW, model.spaceH); } catch { lines = null; }
     if (!lines) { lines = U.groupItemsIntoLines(items); model.mode = 'plain'; }
     items = null;                                   // release raw items immediately
 
@@ -110,6 +110,7 @@ async function analyzePage(pdf, pageNum, lib, hist, canCanvas) {
 
 async function extractImages(page, lib, model) {
   const OPS = lib.OPS, ops = await page.getOperatorList();
+  const vp = page.getViewport({ scale: 1 });
   let ctm = U.IDENTITY.slice(); const stack = [];
   const placements = [];
   for (let i = 0; i < ops.fnArray.length; i++) {
@@ -120,7 +121,7 @@ async function extractImages(page, lib, model) {
     else if (fn === OPS.paintFormXObjectBegin) { stack.push(ctm.slice()); if (a?.[0]) ctm = U.mulMatrix(ctm, a[0]); }
     else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() || U.IDENTITY.slice();
     else if (fn === OPS.paintImageXObject || fn === OPS.paintImageMaskXObject) {
-      const b = U.unitSquareBBox(ctm);   // unrotated user space, matches text
+      const b = U.unitSquareBBox(U.mulMatrix(vp.transform, ctm));   // top-down viewport space, matches blockTop()
       if (b.w >= 18 && b.h >= 18) placements.push({ id: a[0], box: b, mask: fn === OPS.paintImageMaskXObject });
     }
   }

@@ -66,7 +66,7 @@ export function detectRuledTables(lines, vector) {
     const X = cluster(group.filter(s => s.dir === 'v').map(s => s.p), SNAP).sort((a, b) => a - b);
     const Y = cluster(group.filter(s => s.dir === 'h').map(s => s.p), SNAP).sort((a, b) => b - a); // top→bottom
     const nC = X.length - 1, nR = Y.length - 1;
-    if (nC < 1 || nR < 1) continue;
+    if (nC < 1 || nR < 1 || (nC === 1 && nR === 1)) continue;
 
     const occ = new Map();       // "r:c" → {span, start}
     const rows = [];

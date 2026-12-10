@@ -69,7 +69,7 @@ export async function extractVectorGeometry(page, opsOverride) {
     // hairline fills are borders, not backgrounds
     if (Math.min(r.w, r.h) < 1.5 && Math.max(r.w, r.h) >= 3) {
       const horiz = r.w >= r.h;
-      lines.push({ x1: r.x, y1: horiz ? r.y + r.h/2 : r.x + r.w/2,
+      lines.push({ x1: r.x, y1: horiz ? r.y + r.h/2 : r.y,
                    x2: horiz ? r.x + r.w : r.x + r.w/2, y2: horiz ? r.y + r.h/2 : r.y + r.h,
                    isHorizontal: horiz, isVertical: !horiz,
                    stroke: r.stroke || r.fill, lineWidth: Math.min(r.w, r.h) });

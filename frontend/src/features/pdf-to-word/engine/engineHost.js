@@ -69,6 +69,28 @@ export async function convertPdfToWord(file, { onProgress, signal, engine = 'rob
       lastPercent = 0
     }
 
+    if (engine === 'robust') {
+      try {
+        const { convertPdfToDocx: convertV3 } = await import('../../../lib/pdf2docx/index.ts')
+        const buf = await file.arrayBuffer()
+        const resV3 = await convertV3(buf, {
+          signal: ctl.signal,
+          onProgress: (p) => report({
+            percent: p.percent,
+            stage: p.stage === 'extracting' ? 'analyze' : p.stage === 'compiling' ? 'pack' : p.stage,
+            message: p.message,
+            page: p.currentPage,
+            totalPages: p.totalPages,
+          }),
+        })
+        const blob = new Blob([resV3.docxBytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })
+        if (await looksLikeZip(blob)) return { blob, warnings: [], stats: resV3.stats, engine: 'pdfium-v3' }
+      } catch (e) {
+        if (e?.code === 'ABORTED' || ctl.signal.aborted) throw e
+        lastPercent = 0
+      }
+    }
+
     const res = await convertPdfToDocx(file, { signal: ctl.signal, onProgress: report })
     return { ...res, engine: 'robust' }
   } catch (err) {
