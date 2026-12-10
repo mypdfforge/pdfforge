@@ -191,7 +191,12 @@ export function paragraphFromLines(
   let finalSpans = mergedSpans;
   const markerInfo = parseStrictListMarker(text, Math.max(0, first.x - marginLeft));
   if (markerInfo && !headingLevel) {
-    const idx = opts?.listIndex ? ++opts.listIndex.counter : 1;
+    let idx = opts?.listIndex?.counter || 1;
+    if (opts?.listIndex) {
+      if (markerInfo.kind === 'number') {
+        if (idx === 0 || markerInfo.marker === '1') idx = ++opts.listIndex.counter;
+      }
+    }
     list = {
       kind: markerInfo.kind,
       level: markerInfo.level,
@@ -199,6 +204,9 @@ export function paragraphFromLines(
       reference: markerInfo.kind === 'bullet' ? 'pdf2docx-bullet' : `pdf2docx-num-${idx}`,
     };
     finalSpans = stripMarkerFromSpans(mergedSpans, markerInfo.marker);
+  } else if (opts?.listIndex) {
+    // Break numbered run when a non-list paragraph appears
+    opts.listIndex.counter = Math.max(1, opts.listIndex.counter);
   }
 
   const align =
@@ -261,6 +269,7 @@ export function buildParagraphBlocks(
     );
     const box = containers.find(
       (c) =>
+        !(c.w > pageWidth * 0.85 && c.h > 300) &&
         c.x <= first.x + 6 &&
         c.x + c.w >= Math.max(...group.map((l) => l.xEnd)) - 6 &&
         c.y <= first.y + 6 &&

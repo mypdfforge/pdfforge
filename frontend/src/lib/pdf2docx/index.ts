@@ -101,7 +101,13 @@ export async function convertPdfToDocxCore(
               ir.images = []; // replaced by editable OCR text
               ocrPagesProcessed++;
             }
-          } catch { /* keep raster image if OCR unavailable */ }
+          } catch { /* fallback to raster image below */ }
+          if (ir.spans.length === 0 && ir.images.length === 0) {
+            try {
+              const rendered = await renderPdfRegion(bytes, p - 1, null, 200, password);
+              ir.images.push({ x: 0, y: 0, w: ir.width, h: ir.height, data: rendered.png, ext: 'png', pxW: rendered.pxW, pxH: rendered.pxH });
+            } catch { /* ignore */ }
+          }
         }
         irs.push(ir);
       } finally {

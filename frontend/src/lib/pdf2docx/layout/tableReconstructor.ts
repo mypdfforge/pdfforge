@@ -284,9 +284,14 @@ export function reconstructTables(
         const x1 = Math.max(...bandRows.map((r) => r.line.xEnd));
         const y0 = bandRows[0].line.y;
         const y1 = bandRows[bandRows.length - 1].line.y + bandRows[bandRows.length - 1].line.h;
-        const colWidthsPt = colXs.map((cx, idx) =>
-          Math.max(24, (idx + 1 < nC ? colXs[idx + 1] : x1) - cx)
-        );
+        const colWidthsPt = colXs.map((cx, idx) => {
+          const spanW = (idx + 1 < nC ? colXs[idx + 1] : x1) - cx;
+          const maxCellW = Math.max(
+            0,
+            ...rows.map((r) => (r.cells[idx]?.text.length || 0) * (bodySize * 0.58) + 16)
+          );
+          return Math.max(48, spanW, maxCellW);
+        });
 
         tables.push({
           type: 'table',

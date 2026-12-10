@@ -43,9 +43,18 @@ function getObj<T = any>(page: any, id: string): Promise<T | null> {
 }
 
 function imgObjToPng(img: any, isMask = false): Uint8Array | null {
-  if (!img?.width || !img?.height || !img?.data) return null;
+  if (!img?.width || !img?.height) return null;
   const w = img.width, h = img.height;
-  const src: Uint8Array | Uint8ClampedArray = img.data;
+  let src: Uint8Array | Uint8ClampedArray | null = img.data ?? null;
+  if (!src && img.bitmap && typeof OffscreenCanvas !== 'undefined') {
+    const oc = new OffscreenCanvas(w, h);
+    const ctx = oc.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(img.bitmap, 0, 0);
+      src = ctx.getImageData(0, 0, w, h).data;
+    }
+  }
+  if (!src) return null;
   const rgba = new Uint8Array(w * h * 4);
   if (src.length === w * h * 4) {
     rgba.set(src);
@@ -112,7 +121,9 @@ export async function extractPageIR(
     const base = toTopLeftPoint(e, f, cropBox, rotation);
     const w = Math.max(0, it.width || 0);
     const h = Math.max(fontSize, it.height || fontSize);
-    const y = base.y - h * 0.85;
+    const rotNorm = ((rotation % 360) + 360) % 360;
+    const x = rotNorm === 180 ? base.x - w : base.x;
+    const y = rotNorm === 180 ? base.y - h * 0.15 : base.y - h * 0.85;
 
     let fontName = it.fontName || 'Helvetica';
     try {
@@ -128,7 +139,7 @@ export async function extractPageIR(
     const mcid = mcidStack.length ? mcidStack[mcidStack.length - 1] : null;
     rawSpans.push({
       text,
-      x: base.x,
+      x,
       y,
       w,
       h,
