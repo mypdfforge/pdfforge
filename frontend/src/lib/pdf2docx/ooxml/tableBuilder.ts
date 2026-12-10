@@ -2,6 +2,12 @@ import type { CellBorder, ColumnBlock, DocBlock, TableBlock } from '../types';
 import { normHex, ptToTwips } from './xmlUtils';
 import { renderImageParagraphXml, renderParagraphXml, type CompileCtx } from './paragraphBuilder';
 
+function isDarkHex(hex: string | null | undefined): boolean {
+  if (!hex || hex.length !== 6) return false;
+  const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), b = parseInt(hex.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.38;
+}
+
 function borderXml(tag: string, b?: CellBorder): string {
   if (!b || b.style === 'none') return `<w:${tag} w:val="none" w:sz="0" w:space="0" w:color="auto"/>`;
   return `<w:${tag} w:val="${b.style}" w:sz="${Math.max(4, b.sz)}" w:space="0" w:color="${normHex(b.color, 'A6A6A6')}"/>`;
@@ -56,8 +62,17 @@ export function renderTableXml(tbl: TableBlock, ctx: CompileCtx): string {
           );
           if (cell.vAlign) tcPr.push(`<w:vAlign w:val="${cell.vAlign}"/>`);
 
+          if (cell.fill && isDarkHex(normHex(cell.fill, 'FFFFFF'))) {
+            for (const cb of cell.blocks) {
+              if (cb.type === 'paragraph') {
+                for (const sp of cb.spans) {
+                  if (!sp.color || normHex(sp.color) === '000000') sp.color = 'FFFFFF';
+                }
+              }
+            }
+          }
           const content = cell.blocks.length
-            ? cell.blocks.map((cb) => renderBlockXml(cb, ctx, Math.max(60, cw / 20 - 10))).join('')
+            ? cell.blocks.map((cb) => renderBlockXml(cb, ctx, Math.max(60, cw / 20 - 8))).join('')
             : '<w:p/>';
           return `<w:tc><w:tcPr>${tcPr.join('')}</w:tcPr>${content}</w:tc>`;
         })

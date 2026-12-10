@@ -122,5 +122,8 @@ describe('Fixes 1-7 surgical regression suite', () => {
 
     // Fix 7: explicit page breaks between pages
     expect(v.documentXml).toContain('<w:br w:type="page"/>');
+
+    // Text colors extracted (white on dark headers + colored runs)
+    expect(v.documentXml).toContain('<w:color w:val="FFFFFF"/>');
   });
 });

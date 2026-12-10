@@ -396,9 +396,11 @@ export function buildParagraphBlocks(
     const nextBreaks = BREAK_NEXT_RE.test(next.text.trim()) || HIER_PREFIX_RE.test(next.text.trim());
     const prevIsList = !!parseStrictListMarker(prev.text, Math.max(0, prev.x - boxLeft)) || HIER_PREFIX_RE.test(prev.text);
     const prevFillRatio = (prev.xEnd - boxLeft) / boxW;
-    const xOk = Math.abs(prev.x - next.x) <= 24;
+    const minFill = curBox ? 0.65 : 0.82;
+    const hangingReturn = prevIsList && next.x < prev.x - 4;
+    const xOk = Math.abs(prev.x - next.x) <= 24 || hangingReturn;
 
-    if (sameBox && sameSize && leadingOk && !nextBreaks && !(prevIsList && next.x <= prev.x + 2) && prevFillRatio >= 0.82 && xOk) {
+    if (sameBox && sameSize && leadingOk && !nextBreaks && !(prevIsList && !hangingReturn && next.x <= prev.x + 2) && (prevFillRatio >= minFill || hangingReturn) && xOk) {
       curGroup.push(next);
     } else {
       rawGroups.push({ lines: curGroup, isCode: false, box: curBox });

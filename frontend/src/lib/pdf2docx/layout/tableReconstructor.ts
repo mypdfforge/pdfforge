@@ -202,12 +202,26 @@ export function reconstructTables(
             left: toBorder(findSegV(grp, cx0, cy0, cy1)),
             right: toBorder(findSegV(grp, cx1, cy0, cy1)),
           },
-          paddingPt: { top: 3, bottom: 3, left: 5, right: 5 },
+          paddingPt: { top: 2, bottom: 2, left: 4, right: 4 },
         });
         c = c2;
       }
       rows.push({ cells, heightPt: Math.max(12, yBot - yTop), isHeader: r === 0 });
     }
+
+    const colWidthsPt = Array.from({ length: nC }, (_, i) => {
+      const rawW = Math.max(18, X[i + 1] - X[i]);
+      const longestWord = Math.max(
+        0,
+        ...rows.flatMap((r) => {
+          const cell = r.cells[i];
+          if (!cell || (cell.columnSpan || 1) > 1) return [0];
+          const maxLen = Math.max(0, ...cell.text.split(/\s+/).map((w) => w.length));
+          return [maxLen * (bodySize * 0.56) + 10];
+        })
+      );
+      return Math.max(rawW, longestWord);
+    });
 
     tables.push({
       type: 'table',
@@ -215,7 +229,7 @@ export function reconstructTables(
       y: Y[0],
       w: Math.max(1, X[nC] - X[0]),
       h: Math.max(1, Y[nR] - Y[0]),
-      colWidthsPt: Array.from({ length: nC }, (_, i) => Math.max(18, X[i + 1] - X[i])),
+      colWidthsPt,
       rows,
       borderless: false,
     });
@@ -275,7 +289,7 @@ export function reconstructTables(
             blocks: [],
             text: '',
             columnSpan: 1,
-            paddingPt: { top: 3, bottom: 3, left: 5, right: 5 },
+            paddingPt: { top: 2, bottom: 2, left: 4, right: 4 },
           }));
           const rowCols: number[] = [];
           for (const sg of br.segs) {

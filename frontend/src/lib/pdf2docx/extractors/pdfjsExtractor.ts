@@ -137,6 +137,14 @@ export async function extractPageIR(
     const italic = /italic|oblique/i.test(cleanFont) || /italic/i.test(it.fontName || '');
 
     const mcid = mcidStack.length ? mcidStack[mcidStack.length - 1] : null;
+    // Match nearest textColorSample from operatorList
+    let spanColor = '000000';
+    let bestDist = 18;
+    for (const tcSample of parsed.textColors) {
+      const d = Math.hypot(tcSample.x - base.x, tcSample.y - base.y);
+      if (d < bestDist) { bestDist = d; spanColor = tcSample.color; }
+    }
+
     rawSpans.push({
       text,
       x,
@@ -150,10 +158,29 @@ export async function extractPageIR(
       italic,
       underline: false,
       strike: false,
-      color: '000000',
+      color: spanColor,
       angle,
       mcid,
       isRtl: /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text),
+    });
+  }
+
+  for (const sg of parsed.smallGlyphs) {
+    rawSpans.push({
+      text: sg.char,
+      x: sg.x,
+      y: sg.y,
+      w: sg.w,
+      h: sg.h,
+      baselineY: sg.y + sg.h * 0.85,
+      fontName: 'Arial',
+      fontSize: 10,
+      bold: false,
+      italic: false,
+      underline: false,
+      strike: false,
+      color: sg.color,
+      angle: 0,
     });
   }
 

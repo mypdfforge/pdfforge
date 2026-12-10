@@ -71,7 +71,12 @@ export function detectHeadersAndFooters(
     samples.sort((a, b) => a.y - b.y || a.x - b.x);
     const pw = pageWidths[0] || 595;
     const hasPageNumber = samples.some((s) => PAGE_NUM_RE.test(s.text.trim()));
-    const blocks = samples.map((s) => paragraphFromLines([s], pw, 11));
+    const blocks = samples.map((s) => {
+      const p = paragraphFromLines([s], pw, 11, { marginLeft: 36, marginRight: 36 });
+      p.spaceAfterPt = 0;
+      p.pdfLineWidthPt = undefined;
+      return p;
+    });
     return { blocks, hasPageNumber };
   };
 

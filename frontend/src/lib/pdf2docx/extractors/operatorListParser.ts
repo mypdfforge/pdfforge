@@ -8,11 +8,28 @@ export interface ImagePlacement {
   isMask: boolean;
 }
 
+export interface TextColorSample {
+  x: number;
+  y: number;
+  color: string;
+}
+
+export interface SmallVectorGlyph {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  char: '✓' | '✗';
+  color: string;
+}
+
 export interface OperatorParseResult {
   lines: VectorLine[];
   rects: VectorRect[];
   artworkClusters: VectorCluster[];
   imagePlacements: ImagePlacement[];
+  textColors: TextColorSample[];
+  smallGlyphs: SmallVectorGlyph[];
 }
 
 type Mat = [number, number, number, number, number, number];
@@ -75,6 +92,16 @@ const DEFAULT_OPS: Record<string, number> = {
   setFillCMYKColor: 46,
   setStrokeCMYKColor: 47,
   setGState: 51,
+  beginText: 31,
+  endText: 32,
+  moveText: 38,
+  setLeadingMoveText: 39,
+  setTextMatrix: 42,
+  nextLine: 43,
+  showText: 44,
+  showSpacedText: 45,
+  nextLineShowText: 46,
+  nextLineSetSpacingShowText: 47,
   paintImageMaskXObject: 83,
   paintImageXObject: 85,
   paintInlineImageXObject: 86,
@@ -95,8 +122,11 @@ export function parseOperatorList(
   const rects: VectorRect[] = [];
   const rawArt: VectorCluster[] = [];
   const imagePlacements: ImagePlacement[] = [];
+  const textColors: TextColorSample[] = [];
+  const smallGlyphs: SmallVectorGlyph[] = [];
 
   let ctm: Mat = [...IDENT];
+  let textMat: Mat = [...IDENT];
   const stack: Array<{ ctm: Mat; fill: string | null; stroke: string | null; lw: number; alpha: number; dashed: boolean }> = [];
   let fill: string | null = '000000';
   let stroke: string | null = '000000';
@@ -175,6 +205,25 @@ export function parseOperatorList(
     }
 
     if (doStroke) {
+      if (pathLines.length === 2 && pathCurves.length === 0) {
+        const pts = pathLines.flatMap((l) => [pt(l.x0, l.y0), pt(l.x1, l.y1)]);
+        const minX = Math.min(...pts.map((p) => p.x)), maxX = Math.max(...pts.map((p) => p.x));
+        const minY = Math.min(...pts.map((p) => p.y)), maxY = Math.max(...pts.map((p) => p.y));
+        const bw = maxX - minX, bh = maxY - minY;
+        if (bw >= 4 && bw <= 15 && bh >= 4 && bh <= 15) {
+          const d0 = Math.abs(pathLines[0].x1 - pathLines[0].x0) > 0.5 && Math.abs(pathLines[0].y1 - pathLines[0].y0) > 0.5;
+          const d1 = Math.abs(pathLines[1].x1 - pathLines[1].x0) > 0.5 && Math.abs(pathLines[1].y1 - pathLines[1].y0) > 0.5;
+          if (d0 && d1) {
+            const col = stroke || '000000';
+            const r = parseInt(col.slice(0, 2), 16), g = parseInt(col.slice(2, 4), 16), b = parseInt(col.slice(4, 6), 16);
+            const isCross =
+              Math.abs(pts[0].x - pts[2].x) <= bw * 0.4 && Math.abs(pts[1].x - pts[3].x) <= bw * 0.4 &&
+              Math.abs(pts[0].y - pts[3].y) <= bh * 0.4;
+            const char: '✓' | '✗' = r > g + 25 && r > b + 25 ? '✗' : isCross ? '✗' : '✓';
+            smallGlyphs.push({ x: minX, y: minY, w: bw, h: bh, char, color: col });
+          }
+        }
+      }
       for (const l of pathLines) emitLine(l.x0, l.y0, l.x1, l.y1);
     }
     for (const c of pathCurves) {
@@ -228,6 +277,16 @@ export function parseOperatorList(
         if (k === 'ca') alpha = Number(v);
         else if (k === 'LW') lineWidth = Number(v);
       }
+    } else if (fn === OPS.beginText) {
+      textMat = [...IDENT];
+    } else if (fn === OPS.setTextMatrix && a.length >= 6) {
+      textMat = [Number(a[0]), Number(a[1]), Number(a[2]), Number(a[3]), Number(a[4]), Number(a[5])];
+    } else if ((fn === OPS.moveText || fn === OPS.setLeadingMoveText) && a.length >= 2) {
+      textMat = mul(textMat, [1, 0, 0, 1, Number(a[0]) || 0, Number(a[1]) || 0]);
+    } else if (fn === OPS.showText || fn === OPS.showSpacedText || fn === OPS.nextLineShowText || fn === OPS.nextLineSetSpacingShowText) {
+      const m = mul(ctm, textMat);
+      const p = toTopLeftPoint(m[4], m[5], cropBox, rotation);
+      textColors.push({ x: p.x, y: p.y, color: fill || '000000' });
     } else if (fn === OPS.constructPath) {
       pathRects = []; pathLines = []; pathCurves = [];
       const ops = (a[0] as number[]) || [];
@@ -283,7 +342,7 @@ export function parseOperatorList(
     }
   }
 
-  return { lines, rects, artworkClusters: clusterArtwork(rawArt, 4), imagePlacements };
+  return { lines, rects, artworkClusters: clusterArtwork(rawArt, 4), imagePlacements, textColors, smallGlyphs };
 }
 
 /** Merge nearby vector artwork boxes within `pad` points. */
