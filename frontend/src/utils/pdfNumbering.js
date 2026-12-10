@@ -14,7 +14,7 @@ export function parseListMarker(text, indentPt = 0, levelPt = 18) {
   const t = String(text || '').replace(/^[\s\u00A0]+/, '');
   const indentLevel = Math.min(8, Math.max(0, Math.round(indentPt / levelPt)));
   if (t && BULLETS.has(t[0])) return { kind: 'bullet', marker: t[0], level: indentLevel, parts: null, fmt: 'bullet' };
-  const legal = t.match(/^(?:(\d+(?:\.\d+)+(?:\.[a-zA-Z])?)[.)]?|(\d+)[.)])\s+/);
+  const legal = t.match(/^(?:(\d+(?:\.\d+)+\.[a-zA-Z])[.)]?|(\d+(?:\.\d+)*)[.)])\s+/);
   if (legal) {
     const marker = legal[1] || legal[2];
     const parts = marker.split('.');

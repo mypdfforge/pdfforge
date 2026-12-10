@@ -21,7 +21,8 @@ import { compileDocx } from './ooxml/docxCompiler';
 export type { PdfToDocxOptions, ConversionProgress, ConversionResult };
 
 async function loadPdfjsLib() {
-  const lib: any = await import('pdfjs-dist/legacy/build/pdf.js');
+  const mod: any = await import('pdfjs-dist/legacy/build/pdf.js');
+  const lib: any = mod?.getDocument ? mod : (mod?.default ?? mod);
   if (typeof globalThis !== 'undefined' && !(globalThis as any).pdfjsWorker?.WorkerMessageHandler) {
     try { await import('pdfjs-dist/legacy/build/pdf.worker.js'); } catch { /* node/main-thread */ }
   }

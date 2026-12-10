@@ -69,6 +69,7 @@ export async function convertPdfToWord(file, { onProgress, signal, engine = 'rob
       lastPercent = 0
     }
 
+    let v3Warn = null
     if (engine === 'robust') {
       try {
         const { convertPdfToDocx: convertV3 } = await import('../../../lib/pdf2docx/index.ts')
@@ -87,11 +88,14 @@ export async function convertPdfToWord(file, { onProgress, signal, engine = 'rob
         if (await looksLikeZip(blob)) return { blob, warnings: [], stats: resV3.stats, engine: 'pdfium-v3' }
       } catch (e) {
         if (e?.code === 'ABORTED' || ctl.signal.aborted) throw e
+        console.warn('[engineHost] pdfium-v3 failed, falling back to robust:', e)
+        v3Warn = { page: null, code: 'V3_FALLBACK', message: `v3 engine fell back to robust (${e?.message || e}).`, level: 'info' }
         lastPercent = 0
       }
     }
 
     const res = await convertPdfToDocx(file, { signal: ctl.signal, onProgress: report })
+    if (v3Warn) res.warnings = [v3Warn, ...(res.warnings || [])]
     return { ...res, engine: 'robust' }
   } catch (err) {
     if (failure) throw failure                 // watchdog fired: report STALLED/TIMEOUT, not ABORTED
