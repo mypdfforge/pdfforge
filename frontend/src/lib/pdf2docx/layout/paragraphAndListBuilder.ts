@@ -1,7 +1,9 @@
 import type {
+  DocBlock,
   ListInfo,
   ParagraphBlock,
   StructRole,
+  TableBlock,
   TextSpan,
   VectorLine,
   VectorRect,
@@ -9,8 +11,13 @@ import type {
 } from '../types';
 import { joinWrappedLineText } from '../extractors/pageNormalizer';
 
-const BULLET_CHARS = new Set([...'•●○◦▪■□–—·*-‣⁃✓➢\uF0B7\uF0A7\uF076']);
+// Removed ✓ and ✗ so table checkmarks/crosses are never stripped as bullets
+const BULLET_CHARS = new Set([...'•●○◦▪■□–—·*-‣⁃➢\uF0B7\uF0A7\uF076']);
 const RTL_RE = /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const MONO_FONT_RE = /courier|consolas|monaco|menlo|fira\s*code|jetbrains|dejavu\s*sans\s*mono|liberation\s*mono|\bmono\b/i;
+const SYNTAX_TOKEN_RE = /(?:^|\s)(?:def|return|import|from|class|const|let|var)\s|[{}]|=>|:=/;
+const HIER_PREFIX_RE = /^(\d+(?:\.\d+)+(?:\.[a-zA-Z])?|\d+\.\d+)[.)]?\s+/;
+const BREAK_NEXT_RE = /^(?:\[\d+\]|Q\d+:|A:|\[[ xX]?\]|\([ xX]?\)|[•●○◦▪■□–—·*‣⁃➢]|\d+(?:\.\d+)*[.)]\s+|[A-Z][a-zA-Z\s]{1,24}:\s)/;
 
 /** Assemble raw spans into top-down WordLines with accurate space insertion & super/subscript tagging. */
 export function assembleWordLines(spans: TextSpan[], structRoles?: Map<number, StructRole>): WordLine[] {
@@ -85,24 +92,31 @@ export function assembleWordLines(spans: TextSpan[], structRoles?: Map<number, S
   });
 }
 
+function isMonospaceLine(line: WordLine, inShadedBox = false): boolean {
+  if (!line.spans.length) return false;
+  const monoChars = line.spans
+    .filter((s) => MONO_FONT_RE.test(s.fontName || ''))
+    .reduce((acc, s) => acc + s.text.length, 0);
+  const totalChars = Math.max(1, line.spans.reduce((acc, s) => acc + s.text.length, 0));
+  if (monoChars / totalChars >= 0.6) return true;
+  if (inShadedBox && SYNTAX_TOKEN_RE.test(line.text)) return true;
+  return false;
+}
+
 export function parseStrictListMarker(
   text: string,
   indentPt = 0
-): { kind: 'bullet' | 'number'; marker: string; level: number } | null {
+): { kind: 'bullet' | 'number'; marker: string; seqNum?: number; level: number } | null {
   const t = text.replace(/^[\s\u00A0]+/, '');
-  const level = Math.min(8, Math.max(0, Math.round(indentPt / 18)));
+  const level = Math.min(8, Math.max(0, Math.round(indentPt / 14)));
   if (t && BULLET_CHARS.has(t[0]) && /^\s/.test(t.slice(1, 2))) {
     return { kind: 'bullet', marker: t[0], level };
   }
-  // Require '.' or ')' after single integer so "420 ms" is never treated as a list
-  const num = t.match(/^(?:(\d+(?:\.\d+)+(?:\.[a-zA-Z])?)[.)]?|(\d+)[.)])\s+/);
+  // Never strip decimals (412.82) or hierarchical IDs (14.1, 1.2.1.a); only single integer + '.' or ')'
+  const num = t.match(/^(\d+)([.)])\s+/);
   if (num) {
-    const marker = num[1] || num[2];
-    const parts = marker.split('.');
-    return { kind: 'number', marker, level: Math.min(8, parts.length - 1) };
+    return { kind: 'number', marker: num[1], seqNum: parseInt(num[1], 10), level };
   }
-  const alpha = t.match(/^\(?([a-zA-Z])[.)]\s+/);
-  if (alpha) return { kind: 'number', marker: alpha[1], level };
   return null;
 }
 
@@ -144,6 +158,17 @@ function detectAlignment(line: WordLine, pageWidth: number, marginLeft: number, 
   return 'left';
 }
 
+function shouldJoinWithoutSpace(prevText: string, nextText: string, prevFillRatio: number): boolean {
+  if (prevFillRatio < 0.92) return false;
+  const a = prevText.trimEnd();
+  const b = nextText.trimStart();
+  if (!a || !b || /^[A-Z][a-z]+\s/.test(b)) return false;
+  const tail = a.slice(-18);
+  const noSpaceInTail = !/\s/.test(tail);
+  const looksUrlOrHash = /:\/\/|\/api\/|[A-Za-z0-9+/=_-]{20,}/.test(a);
+  return noSpaceInTail && (looksUrlOrHash || /[a-zA-Z0-9/_=-]$/.test(a));
+}
+
 export function paragraphFromLines(
   lines: WordLine[],
   pageWidth: number,
@@ -153,64 +178,91 @@ export function paragraphFromLines(
     marginRight?: number;
     spaceBeforePt?: number;
     bottomBorder?: { color: string; sz: number } | null;
-    container?: VectorRect | null;
-    listIndex?: { counter: number };
+    inTableCell?: boolean;
+    listRef?: string | null;
+    isCode?: boolean;
+    codeLeftX?: number;
   }
 ): ParagraphBlock {
   const first = lines[0];
-  const last = lines[lines.length - 1];
   const marginLeft = opts?.marginLeft ?? 54;
   const marginRight = opts?.marginRight ?? 54;
-  const colW = Math.max(100, pageWidth - marginLeft - marginRight);
+  const colW = Math.max(80, pageWidth - marginLeft - marginRight);
 
   let text = first.text;
   const mergedSpans = first.spans.map((s) => ({ ...s }));
   for (let i = 1; i < lines.length; i++) {
-    const joined = joinWrappedLineText(text, lines[i].text);
-    const addedSpace = joined.length > text.length + lines[i].text.length ? ' ' : '';
-    text = joined;
-    const nextSpans = lines[i].spans.map((s) => ({ ...s }));
-    if (addedSpace && nextSpans.length && !/^\s/.test(nextSpans[0].text)) {
-      nextSpans[0].text = ' ' + nextSpans[0].text;
+    const prev = lines[i - 1];
+    const next = lines[i];
+    const fillRatio = prev.w / colW;
+    if (shouldJoinWithoutSpace(text, next.text, fillRatio)) {
+      text = text.trimEnd() + next.text.trimStart();
+      const nextSpans = next.spans.map((s) => ({ ...s, text: s.text.replace(/^\s+/, '') }));
+      mergedSpans.push(...nextSpans);
+    } else {
+      const joined = joinWrappedLineText(text, next.text);
+      const addedSpace = joined.length > text.length + next.text.length ? ' ' : '';
+      text = joined;
+      const nextSpans = next.spans.map((s) => ({ ...s }));
+      if (addedSpace && nextSpans.length && !/^\s/.test(nextSpans[0].text)) {
+        nextSpans[0].text = ' ' + nextSpans[0].text;
+      }
+      mergedSpans.push(...nextSpans);
     }
-    mergedSpans.push(...nextSpans);
   }
 
-  // Heading detection (Tagged role or font scale)
   let headingLevel: 1 | 2 | 3 | 4 | undefined;
-  if (first.role === 'H1') headingLevel = 1;
-  else if (first.role === 'H2') headingLevel = 2;
-  else if (first.role === 'H3') headingLevel = 3;
-  else if (first.role === 'H4') headingLevel = 4;
-  else if (first.fontSize >= bodySize * 1.55) headingLevel = 1;
-  else if (first.fontSize >= bodySize * 1.25) headingLevel = 2;
-  else if (first.bold && first.fontSize > bodySize * 1.05 && text.length < 100) headingLevel = 3;
+  if (!opts?.isCode && !opts?.inTableCell) {
+    if (first.role === 'H1') headingLevel = 1;
+    else if (first.role === 'H2') headingLevel = 2;
+    else if (first.role === 'H3') headingLevel = 3;
+    else if (first.role === 'H4') headingLevel = 4;
+    else if (first.fontSize >= bodySize * 1.55) headingLevel = 1;
+    else if (first.fontSize >= bodySize * 1.25) headingLevel = 2;
+    else if (first.bold && first.fontSize > bodySize * 1.05 && text.length < 100) headingLevel = 3;
+  }
 
-  // Native list detection
   let list: ListInfo | null = null;
   let finalSpans = mergedSpans;
-  const markerInfo = parseStrictListMarker(text, Math.max(0, first.x - marginLeft));
-  if (markerInfo && !headingLevel) {
-    let idx = opts?.listIndex?.counter || 1;
-    if (opts?.listIndex) {
-      if (markerInfo.kind === 'number') {
-        if (idx === 0 || markerInfo.marker === '1') idx = ++opts.listIndex.counter;
-      }
+  let indentLeftPt = 0;
+  let hangingPt = 0;
+
+  if (opts?.isCode) {
+    const monoCharW = Math.max(4, first.fontSize * 0.6);
+    const spaces = Math.max(0, Math.round((first.x - (opts.codeLeftX ?? first.x)) / monoCharW));
+    if (spaces > 0 && finalSpans.length) {
+      finalSpans[0] = { ...finalSpans[0], text: ' '.repeat(spaces) + finalSpans[0].text };
+      text = ' '.repeat(spaces) + text;
     }
-    list = {
-      kind: markerInfo.kind,
-      level: markerInfo.level,
-      marker: markerInfo.marker,
-      reference: markerInfo.kind === 'bullet' ? 'pdf2docx-bullet' : `pdf2docx-num-${idx}`,
-    };
-    finalSpans = stripMarkerFromSpans(mergedSpans, markerInfo.marker);
-  } else if (opts?.listIndex) {
-    // Break numbered run when a non-list paragraph appears
-    opts.listIndex.counter = Math.max(1, opts.listIndex.counter);
+  } else if (!headingLevel) {
+    const indentPt = Math.max(0, first.x - marginLeft);
+    const markerInfo = parseStrictListMarker(text, indentPt);
+    const allowStrip =
+      markerInfo &&
+      (!opts?.inTableCell || lines.length >= 2) &&
+      (markerInfo.kind === 'bullet' || !!opts?.listRef);
+
+    if (allowStrip && markerInfo) {
+      list = {
+        kind: markerInfo.kind,
+        level: markerInfo.level,
+        marker: markerInfo.marker,
+        reference: markerInfo.kind === 'bullet' ? 'pdf2docx-bullet' : opts!.listRef!,
+      };
+      finalSpans = stripMarkerFromSpans(mergedSpans, markerInfo.marker);
+    } else if (HIER_PREFIX_RE.test(text) || (markerInfo?.kind === 'number' && !opts?.listRef)) {
+      // Preserve literal outline / legal clause numbers (1.1, 14.1, 1.2.1.a) with hanging indent
+      indentLeftPt = Math.min(240, Math.round(indentPt) + 18);
+      hangingPt = 18;
+    } else if (indentPt >= 10 && !opts?.inTableCell) {
+      indentLeftPt = Math.min(240, Math.round(indentPt));
+    }
   }
 
   const align =
-    lines.length >= 2 && lines.slice(0, -1).every((l) => l.w >= colW * 0.85)
+    opts?.isCode
+      ? 'left'
+      : lines.length >= 2 && lines.slice(0, -1).every((l) => l.w >= colW * 0.85)
       ? 'both'
       : detectAlignment(first, pageWidth, marginLeft, marginRight);
 
@@ -230,83 +282,218 @@ export function paragraphFromLines(
     spans: finalSpans,
     headingLevel,
     alignment: align,
-    spaceBeforePt: opts?.spaceBeforePt ?? 0,
-    spaceAfterPt: headingLevel ? 6 : 4,
+    spaceBeforePt: opts?.isCode ? 0 : (opts?.spaceBeforePt ?? 0),
+    spaceAfterPt: opts?.isCode ? 1 : headingLevel ? 6 : 4,
     bottomBorder: opts?.bottomBorder ?? null,
-    shading: opts?.container?.fill ?? null,
-    border: opts?.container?.stroke ? { color: opts.container.stroke, sz: Math.max(4, Math.round(opts.container.lineWidth * 8)) } : null,
     list,
-    pdfLineWidthPt: first.w,
+    indentLeftPt: indentLeftPt || undefined,
+    hangingPt: hangingPt || undefined,
+    isCode: opts?.isCode,
+    pdfLineWidthPt: opts?.isCode ? undefined : first.w,
     fontName: first.fontName,
     fontSize: first.fontSize,
-    isRtl: first.isRtl,
+    isRtl: first.isRtl || RTL_RE.test(text),
   };
 }
 
-/** Merge consecutive WordLines into flowing ParagraphBlocks. */
+/** Assign sequential list references ONLY to runs of >= 2 sequential 1, 2, 3... paragraphs at same indent. */
+function assignSequentialNumberedLists(groups: WordLine[][], marginLeft: number): Array<string | null> {
+  const refs: Array<string | null> = new Array(groups.length).fill(null);
+  let seqId = 0;
+  let i = 0;
+  while (i < groups.length) {
+    const m0 = parseStrictListMarker(groups[i][0].text, Math.max(0, groups[i][0].x - marginLeft));
+    if (m0?.kind === 'number' && m0.seqNum === 1) {
+      const baseX = groups[i][0].x;
+      const runIndices = [i];
+      let expected = 2;
+      let j = i + 1;
+      while (j < groups.length) {
+        const mj = parseStrictListMarker(groups[j][0].text, Math.max(0, groups[j][0].x - marginLeft));
+        if (mj?.kind === 'number' && mj.seqNum === expected && Math.abs(groups[j][0].x - baseX) <= 10) {
+          runIndices.push(j);
+          expected++;
+          j++;
+        } else {
+          break;
+        }
+      }
+      if (runIndices.length >= 2) {
+        seqId++;
+        const ref = `pdf2docx-num-${seqId}`;
+        for (const idx of runIndices) refs[idx] = ref;
+        i = j;
+        continue;
+      }
+    }
+    i++;
+  }
+  return refs;
+}
+
+function findEnclosingBox(
+  lines: WordLine[],
+  pageWidth: number,
+  containers: VectorRect[]
+): VectorRect | null {
+  if (!lines.length || !containers.length) return null;
+  const minX = Math.min(...lines.map((l) => l.x));
+  const maxX = Math.max(...lines.map((l) => l.xEnd));
+  const minY = Math.min(...lines.map((l) => l.y));
+  const maxY = Math.max(...lines.map((l) => l.y + l.h));
+  let best: VectorRect | null = null;
+  for (const c of containers) {
+    if (c.w > pageWidth * 0.85 && c.h > 300) continue; // ignore full-slide backgrounds
+    if (c.x <= minX + 6 && c.x + c.w >= maxX - 6 && c.y <= minY + 6 && c.y + c.h >= maxY - 6) {
+      if (!best || c.w * c.h < best.w * best.h) best = c;
+    }
+  }
+  return best;
+}
+
+/** Merge consecutive WordLines into ParagraphBlocks and 1x1 TableBlock callout/code containers. */
 export function buildParagraphBlocks(
   lines: WordLine[],
   pageWidth: number,
   bodySize: number,
   dividers: VectorLine[] = [],
-  containers: VectorRect[] = []
-): ParagraphBlock[] {
+  containers: VectorRect[] = [],
+  inTableCell = false
+): DocBlock[] {
   if (!lines.length) return [];
   const marginLeft = Math.min(...lines.map((l) => l.x));
   const marginRight = Math.max(24, pageWidth - Math.max(...lines.map((l) => l.xEnd)));
-  const colW = Math.max(100, pageWidth - marginLeft - marginRight);
-  const listCounter = { counter: 0 };
+  const medH = [...lines].map((l) => l.h || l.fontSize).sort((a, b) => a - b)[Math.floor(lines.length / 2)] || 12;
 
-  const blocks: ParagraphBlock[] = [];
+  const rawGroups: Array<{ lines: WordLine[]; isCode: boolean; box: VectorRect | null }> = [];
   let curGroup: WordLine[] = [lines[0]];
+  let curBox = findEnclosingBox([lines[0]], pageWidth, containers);
+  let curCode = isMonospaceLine(lines[0], !!curBox);
 
-  const flush = (group: WordLine[], prevEndY: number | null) => {
-    const first = group[0];
-    const last = group[group.length - 1];
-    const gap = prevEndY != null ? Math.max(0, first.y - prevEndY) : 0;
-    const div = dividers.find(
-      (d) => d.y1 >= last.y + last.h - 2 && d.y1 <= last.y + last.h + 12
-    );
-    const box = containers.find(
-      (c) =>
-        !(c.w > pageWidth * 0.85 && c.h > 300) &&
-        c.x <= first.x + 6 &&
-        c.x + c.w >= Math.max(...group.map((l) => l.xEnd)) - 6 &&
-        c.y <= first.y + 6 &&
-        c.y + c.h >= last.y + last.h - 6
-    );
-    blocks.push(
-      paragraphFromLines(group, pageWidth, bodySize, {
-        marginLeft,
-        marginRight,
-        spaceBeforePt: gap > 6 ? Math.min(36, Math.round(gap - 2)) : 0,
-        bottomBorder: div ? { color: div.stroke || 'A6A6A6', sz: Math.max(4, Math.round(div.lineWidth * 8)) } : null,
-        container: box ?? null,
-        listIndex: listCounter,
-      })
-    );
-  };
-
-  let prevEndY: number | null = null;
   for (let i = 1; i < lines.length; i++) {
     const prev = curGroup[curGroup.length - 1];
     const next = lines[i];
+    const nextBox = findEnclosingBox([next], pageWidth, containers);
+    const nextCode = isMonospaceLine(next, !!nextBox);
+
+    if (curCode || nextCode) {
+      // NEVER merge code lines
+      rawGroups.push({ lines: curGroup, isCode: curCode, box: curBox });
+      curGroup = [next];
+      curBox = nextBox;
+      curCode = nextCode;
+      continue;
+    }
+
+    const boxLeft = curBox ? curBox.x + 6 : marginLeft;
+    const boxRight = curBox ? curBox.x + curBox.w - 6 : pageWidth - marginRight;
+    const boxW = Math.max(80, boxRight - boxLeft);
+
     const dy = next.y - (prev.y + prev.h);
     const sameSize = Math.abs(prev.fontSize - next.fontSize) <= 1.2;
-    const leadingOk = dy >= -2 && dy <= Math.max(prev.fontSize * 0.8, 10);
-    const nextIsList = !!parseStrictListMarker(next.text, Math.max(0, next.x - marginLeft));
-    const prevIsList = !!parseStrictListMarker(prev.text, Math.max(0, prev.x - marginLeft));
-    const prevFillsCol = prev.w >= colW * 0.72 || curGroup.length > 1;
+    const sameBox = curBox === nextBox;
+    const leadingOk = dy >= -2 && dy <= Math.max(medH * 0.75, 10) && (prev.h + dy) <= medH * 1.45;
+    const nextBreaks = BREAK_NEXT_RE.test(next.text.trim()) || HIER_PREFIX_RE.test(next.text.trim());
+    const prevIsList = !!parseStrictListMarker(prev.text, Math.max(0, prev.x - boxLeft)) || HIER_PREFIX_RE.test(prev.text);
+    const prevFillRatio = (prev.xEnd - boxLeft) / boxW;
     const xOk = Math.abs(prev.x - next.x) <= 24;
 
-    if (sameSize && leadingOk && !nextIsList && !(prevIsList && next.x <= prev.x + 2) && prevFillsCol && xOk) {
+    if (sameBox && sameSize && leadingOk && !nextBreaks && !(prevIsList && next.x <= prev.x + 2) && prevFillRatio >= 0.82 && xOk) {
       curGroup.push(next);
     } else {
-      flush(curGroup, prevEndY);
-      prevEndY = prev.y + prev.h;
+      rawGroups.push({ lines: curGroup, isCode: false, box: curBox });
       curGroup = [next];
+      curBox = nextBox;
+      curCode = false;
     }
   }
-  flush(curGroup, prevEndY);
-  return blocks;
+  rawGroups.push({ lines: curGroup, isCode: curCode, box: curBox });
+
+  const listRefs = inTableCell
+    ? new Array<string | null>(rawGroups.length).fill(null)
+    : assignSequentialNumberedLists(rawGroups.map((g) => g.lines), marginLeft);
+
+  const codeLeftX = Math.min(...rawGroups.filter((g) => g.isCode).map((g) => g.lines[0].x), marginLeft);
+
+  const paras = rawGroups.map((g, idx) => {
+    const first = g.lines[0];
+    const last = g.lines[g.lines.length - 1];
+    const prevLast = idx > 0 ? rawGroups[idx - 1].lines[rawGroups[idx - 1].lines.length - 1] : null;
+    const gap = prevLast ? Math.max(0, first.y - (prevLast.y + prevLast.h)) : 0;
+    const div = dividers.find((d) => d.y1 >= last.y + last.h - 2 && d.y1 <= last.y + last.h + 12);
+    const effLeft = g.box ? g.box.x + 6 : marginLeft;
+    const effRight = g.box ? 6 : marginRight;
+
+    return {
+      para: paragraphFromLines(g.lines, g.box ? g.box.x + g.box.w : pageWidth, bodySize, {
+        marginLeft: effLeft,
+        marginRight: effRight,
+        spaceBeforePt: gap > 6 ? Math.min(36, Math.round(gap - 2)) : 0,
+        bottomBorder: div ? { color: div.stroke || 'A6A6A6', sz: Math.max(4, Math.round(div.lineWidth * 8)) } : null,
+        inTableCell,
+        listRef: listRefs[idx],
+        isCode: g.isCode,
+        codeLeftX,
+      }),
+      box: g.box,
+    };
+  });
+
+  if (inTableCell) return paras.map((p) => p.para);
+
+  // Wrap consecutive paragraphs sharing an enclosing shaded/accented container into a 1x1 TableBlock
+  const out: DocBlock[] = [];
+  let k = 0;
+  while (k < paras.length) {
+    const { box } = paras[k];
+    if (box && (box.fill || box.stroke)) {
+      const grouped: ParagraphBlock[] = [paras[k].para];
+      let m = k + 1;
+      while (m < paras.length && paras[m].box === box) {
+        grouped.push(paras[m].para);
+        m++;
+      }
+      const accent = containers.find(
+        (c) => c !== box && c.w >= 2 && c.w <= 8 && c.fill && Math.abs(c.x - box.x) <= 6 && c.y >= box.y - 4
+      );
+      const leftColor = accent?.fill || box.stroke || (grouped.some((p) => p.isCode) ? 'D0D4DA' : '3B82F6');
+      const leftSz = accent ? Math.max(12, Math.round(accent.w * 8)) : box.stroke ? Math.max(6, Math.round(box.lineWidth * 8)) : 18;
+      const thinEdge = box.stroke ? { style: 'single' as const, sz: 4, color: box.stroke } : { style: 'none' as const, sz: 0, color: 'auto' };
+
+      const tbl: TableBlock = {
+        type: 'table',
+        x: box.x,
+        y: box.y,
+        w: box.w,
+        h: box.h,
+        colWidthsPt: [Math.max(100, box.w)],
+        rows: [
+          {
+            cells: [
+              {
+                blocks: grouped,
+                text: grouped.map((p) => p.text).join('\n'),
+                columnSpan: 1,
+                fill: box.fill || 'F4F5F7',
+                vAlign: 'top',
+                borders: {
+                  top: thinEdge,
+                  bottom: thinEdge,
+                  right: thinEdge,
+                  left: { style: 'single', sz: leftSz, color: leftColor },
+                },
+                paddingPt: { top: 6, bottom: 6, left: 10, right: 10 },
+              },
+            ],
+          },
+        ],
+      };
+      out.push(tbl);
+      k = m;
+    } else {
+      out.push(paras[k].para);
+      k++;
+    }
+  }
+  return out;
 }

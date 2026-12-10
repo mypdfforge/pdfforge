@@ -58,7 +58,7 @@ export function classifyVectors(page: PageIR): ClassifiedVectors {
       );
     }
 
-    if (r.w > 12 && r.h > 8 && (r.fill || r.stroke)) {
+    if (((r.w > 12 && r.h > 8) || (r.w >= 2 && r.w <= 8 && r.h >= 18 && r.fill)) && (r.fill || r.stroke)) {
       containers.push(r);
     }
   }

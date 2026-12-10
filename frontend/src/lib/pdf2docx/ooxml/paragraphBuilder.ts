@@ -19,6 +19,7 @@ function renderRunXml(
   const sz = Math.max(8, Math.round((sp.fontSize || 11) * 2));
   const color = isLink ? '0563C1' : normHex(sp.color, '000000');
 
+  const hasRtl = sp.isRtl || /[\u0590-\u05FF\u0600-\u06FF]/.test(sp.text);
   const rPr: string[] = [
     `<w:rFonts w:ascii="${escapeXml(font)}" w:hAnsi="${escapeXml(font)}" w:cs="${escapeXml(font)}"/>`,
     sp.bold ? '<w:b/>' : '',
@@ -27,7 +28,7 @@ function renderRunXml(
     sp.strike ? '<w:strike/>' : '',
     sp.superScript ? '<w:vertAlign w:val="superscript"/>' : '',
     sp.subScript ? '<w:vertAlign w:val="subscript"/>' : '',
-    sp.isRtl ? '<w:rtl/>' : '',
+    hasRtl ? '<w:rtl/>' : '',
     `<w:color w:val="${color}"/>`,
     `<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>`,
     cond.spacingTwips < 0 ? `<w:spacing w:val="${cond.spacingTwips}"/>` : '',
@@ -72,7 +73,13 @@ export function renderParagraphXml(p: ParagraphBlock, ctx: CompileCtx): string {
   const after = ptToTwips(p.spaceAfterPt ?? 4);
   pPr.push(`<w:spacing w:before="${before}" w:after="${after}" w:line="264" w:lineRule="auto"/>`);
 
-  if (p.isRtl) pPr.push('<w:bidi/>');
+  const pRtl = p.isRtl || /[\u0590-\u05FF\u0600-\u06FF]/.test(p.text);
+  if (pRtl) pPr.push('<w:bidi/>');
+  if (!p.list && (p.indentLeftPt || p.hangingPt)) {
+    const leftTw = ptToTwips(p.indentLeftPt ?? 0);
+    const hangTw = ptToTwips(p.hangingPt ?? 0);
+    pPr.push(`<w:ind w:left="${leftTw}"${hangTw > 0 ? ` w:hanging="${hangTw}"` : ''}/>`);
+  }
   if (p.alignment && p.alignment !== 'left') {
     pPr.push(`<w:jc w:val="${p.alignment}"/>`);
   }

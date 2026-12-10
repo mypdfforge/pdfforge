@@ -161,6 +161,9 @@ export interface ParagraphBlock {
   shading?: string | null;
   border?: { color: string; sz: number } | null;
   list?: ListInfo | null;
+  indentLeftPt?: number;
+  hangingPt?: number;
+  isCode?: boolean;
   pdfLineWidthPt?: number;
   fontName: string;
   fontSize: number;

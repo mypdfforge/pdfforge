@@ -10,7 +10,7 @@ function horizontalCut(items: WordLine[]): [WordLine[], WordLine[]] | null {
   for (let i = 0; i < s.length - 1; i++) {
     maxEnd = Math.max(maxEnd, s[i].y + s[i].h);
     const gap = s[i + 1].y - maxEnd;
-    if (gap >= 6 && gap > bestGap) {
+    if (gap >= 12 && gap > bestGap) {
       bestGap = gap;
       best = i + 1;
     }

@@ -10,9 +10,12 @@ const LIGATURES: Record<string, string> = {
   '\uFB06': 'st',
 };
 
-/** Normalize ligatures and strip invalid XML 1.0 control chars. */
+/** Normalize ligatures, Arabic Presentation Forms (NFKC), and strip invalid XML 1.0 control chars. */
 export function normalizePdfText(str: string): string {
-  return str
+  const normalized = /[\uFB50-\uFDFF\uFE70-\uFEFF]/.test(str)
+    ? str.replace(/[\uFB50-\uFDFF\uFE70-\uFEFF]+/g, (m) => m.normalize('NFKC'))
+    : str;
+  return normalized
     .replace(/[\uFB00-\uFB06]/g, (ch) => LIGATURES[ch] ?? ch)
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFE\uFFFF]/g, '');
 }

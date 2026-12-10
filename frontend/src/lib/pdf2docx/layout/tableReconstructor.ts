@@ -178,7 +178,7 @@ export function reconstructTables(
         cellSpans.forEach((sp) => usedSpans.add(sp));
 
         const cellLines = assembleWordLines(cellSpans);
-        const cellBlocks = buildParagraphBlocks(cellLines, cx1 - cx0, bodySize);
+        const cellBlocks = buildParagraphBlocks(cellLines, cx1 - cx0, bodySize, [], [], true);
         const fillRect = containers.find(
           (rc) =>
             rc.fill &&
@@ -256,9 +256,20 @@ export function reconstructTables(
     }
 
     if (bandRows.length >= 3) {
+      const BULLET_ROW_RE = /^\s*(?:[•●○◦▪■□–—·*\-‣⁃➢]|\d+[.)])\s+/;
+      const STANDALONE_BULLET_RE = /^[•●○◦▪■□–—·*\-‣⁃➢]$/;
+      const bulletRows = bandRows.filter((r) => BULLET_ROW_RE.test(r.line.text)).length;
+      const dataRows = bandRows.filter((r) => r.segs.filter((s) => !STANDALONE_BULLET_RE.test(s.text.trim())).length >= 2).length;
+      // Reject bullet/nested outlines and sparse 1-data-column staircase bands
+      if (bulletRows / bandRows.length >= 0.4 || dataRows / bandRows.length < 0.7) {
+        i++;
+        continue;
+      }
+
       const colXs = clusterCoords(bandRows.flatMap((r) => r.segs.map((s) => s.x0)), 14);
       if (colXs.length >= 2 && colXs.length <= 10) {
         const nC = colXs.length;
+        const dataColsPerRow: number[][] = [];
         const rows: TableRow[] = bandRows.map((br, rIdx) => {
           const cells: TableCell[] = Array.from({ length: nC }, () => ({
             blocks: [],
@@ -266,19 +277,31 @@ export function reconstructTables(
             columnSpan: 1,
             paddingPt: { top: 3, bottom: 3, left: 5, right: 5 },
           }));
+          const rowCols: number[] = [];
           for (const sg of br.segs) {
-            sg.spans.forEach((sp) => markUsed(sp));
             let bestC = 0, bestD = Infinity;
             for (let c = 0; c < nC; c++) {
               const d = Math.abs(colXs[c] - sg.x0);
               if (d < bestD) { bestD = d; bestC = c; }
             }
+            if (!STANDALONE_BULLET_RE.test(sg.text.trim())) rowCols.push(bestC);
             const cLines = assembleWordLines(sg.spans);
-            cells[bestC].blocks.push(...buildParagraphBlocks(cLines, 120, bodySize));
+            cells[bestC].blocks.push(...buildParagraphBlocks(cLines, 120, bodySize, [], [], true));
             cells[bestC].text = (cells[bestC].text + ' ' + sg.text).trim();
           }
+          dataColsPerRow.push(rowCols);
           return { cells, isHeader: rIdx === 0 };
         });
+
+        // Staircase / diagonal rejection: every row has <= 1 data col and shifts right
+        const isStaircase =
+          dataColsPerRow.every((cs) => cs.length <= 1) &&
+          new Set(dataColsPerRow.flat()).size >= 3;
+        if (isStaircase) {
+          i++;
+          continue;
+        }
+        bandRows.forEach((br) => br.segs.forEach((sg) => sg.spans.forEach((sp) => markUsed(sp))));
 
         const x0 = Math.min(...bandRows.map((r) => r.line.x));
         const x1 = Math.max(...bandRows.map((r) => r.line.xEnd));

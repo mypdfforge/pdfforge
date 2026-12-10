@@ -1,0 +1,126 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it, expect } from 'vitest';
+import { convertPdfToDocxCore } from '../index';
+import { validateDocxArchive } from './ooxmlValidator';
+import { normalizePdfText } from '../extractors/pageNormalizer';
+import { assembleWordLines, buildParagraphBlocks, parseStrictListMarker } from '../layout/paragraphAndListBuilder';
+import { reconstructTables } from '../layout/tableReconstructor';
+import type { TextSpan, VectorRect } from '../types';
+
+const span = (text: string, x: number, y: number, w = 80, fontName = 'Helvetica', fontSize = 11): TextSpan => ({
+  text, x, y, w, h: fontSize, baselineY: y + fontSize * 0.85,
+  fontName, fontSize, bold: false, italic: false, underline: false, strike: false, color: '000000', angle: 0,
+});
+
+describe('Fixes 1-7 surgical regression suite', () => {
+  it('Fix 1: preserves decimals (412.82), legal clauses (14.1), outlines (1.2.1.a), and table checkmarks (✓)', () => {
+    expect(parseStrictListMarker('412.82 ± 1.2')).toBeNull();
+    expect(parseStrictListMarker('14.1 Indemnification')).toBeNull();
+    expect(parseStrictListMarker('1.2.1.a Subclause')).toBeNull();
+    expect(parseStrictListMarker('✓ Included')).toBeNull();
+    expect(parseStrictListMarker('✗ Excluded')).toBeNull();
+    expect(parseStrictListMarker('1. First item')?.seqNum).toBe(1);
+  });
+
+  it('Fix 2: rejects 7-level staircase bullet hierarchy in borderless table detector', () => {
+    const spans: TextSpan[] = [0, 1, 2, 3, 4, 5, 6].flatMap((lvl) => [
+      span('•', 54 + lvl * 18, 100 + lvl * 20, 8),
+      span(`Level ${lvl} item text`, 68 + lvl * 18, 100 + lvl * 20, 120),
+    ]);
+    const { tables, remainingSpans } = reconstructTables(spans, [], [], 11);
+    expect(tables).toHaveLength(0);
+    expect(remainingSpans.length).toBe(spans.length);
+  });
+
+  it('Fix 3: preserves monospace code block line breaks & indentation and prevents merging [1]..[4] citations', () => {
+    const codeLines = assembleWordLines([
+      span('def render_doc(x):', 60, 100, 140, 'Consolas', 10),
+      span('return x + 1', 84, 114, 100, 'Consolas', 10),
+    ]);
+    const codeBox: VectorRect = { x: 50, y: 90, w: 480, h: 50, fill: 'F4F5F7', stroke: 'D0D4DA', lineWidth: 1, alpha: 1 };
+    const blocks = buildParagraphBlocks(codeLines, 595, 11, [], [codeBox]);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].type).toBe('table');
+    if (blocks[0].type === 'table') {
+      const cellParas = blocks[0].rows[0].cells[0].blocks;
+      expect(cellParas).toHaveLength(2);
+      if (cellParas[1].type === 'paragraph') {
+        expect(cellParas[1].text.startsWith('    return')).toBe(true);
+      }
+    }
+
+    const citeLines = assembleWordLines([
+      span('[1] Journal of Rasterization, 2024.', 54, 200, 440),
+      span('[2] Vaswani et al., NeurIPS.', 54, 216, 440),
+      span('[3] Hennessy & Patterson.', 54, 232, 440),
+      span('[4] RFC 9110 HTTP Semantics.', 54, 248, 440),
+    ]);
+    const citeBlocks = buildParagraphBlocks(citeLines, 595, 11);
+    expect(citeBlocks).toHaveLength(4);
+  });
+
+  it('Fix 4: joins wrapped long URLs and Base64 hashes without injecting a space', () => {
+    const lines = assembleWordLines([
+      span('https://subdomain.example.com/api/v4/tenants/018f6c43/data-pipelines/e', 54, 100, 460),
+      span('xecutions/9876543210/artifacts/download', 54, 114, 240),
+    ]);
+    const blocks = buildParagraphBlocks(lines, 595, 11);
+    expect(blocks).toHaveLength(1);
+    if (blocks[0].type === 'paragraph') {
+      expect(blocks[0].text).toContain('/data-pipelines/executions/');
+      expect(blocks[0].text).not.toContain('e xecutions');
+    }
+  });
+
+  it('Fix 5: wraps callout box with shaded fill and left accent bar into a 1x1 TableBlock', () => {
+    const box: VectorRect = { x: 50, y: 100, w: 480, h: 40, fill: 'EFF6FF', stroke: null, lineWidth: 1, alpha: 1 };
+    const accent: VectorRect = { x: 50, y: 100, w: 4, h: 40, fill: '3B82F6', stroke: null, lineWidth: 1, alpha: 1 };
+    const lines = assembleWordLines([span('[NOTE] Standard operations monitored.', 62, 112, 300)]);
+    const blocks = buildParagraphBlocks(lines, 595, 11, [], [box, accent]);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].type).toBe('table');
+    if (blocks[0].type === 'table') {
+      expect(blocks[0].rows[0].cells[0].fill).toBe('EFF6FF');
+      expect(blocks[0].rows[0].cells[0].borders?.left?.color).toBe('3B82F6');
+    }
+  });
+
+  it('Fix 6: normalizes Arabic Presentation Forms via NFKC', () => {
+    const pres = '\uFEE3\uFEAE\uFEA3\uFE92\uFE8E'; // ﻣﺮﺣﺒﺎ
+    const norm = normalizePdfText(pres);
+    expect(/[\uFE70-\uFEFF]/.test(norm)).toBe(false);
+    expect(/[\u0600-\u06FF]/.test(norm)).toBe(true);
+  });
+
+  it('25-page stress PDF verification gate (test_25pages_output.pdf)', async () => {
+    const pdfPath = path.resolve(process.cwd(), '../test_25pages_output.pdf');
+    if (!fs.existsSync(pdfPath)) return;
+    const pdfBytes = new Uint8Array(fs.readFileSync(pdfPath));
+    const res = await convertPdfToDocxCore(pdfBytes);
+    const v = validateDocxArchive(res.docxBytes);
+
+    // Fix 1: scientific decimals & legal clauses preserved
+    expect(v.documentXml).toContain('412.82');
+    expect(v.documentXml).toContain('215.19');
+    expect(v.documentXml).toContain('184.60');
+    expect(v.documentXml).toContain('142.05');
+    expect(v.documentXml).toContain('580.91');
+    expect(v.documentXml).toContain('1.2.1.a');
+
+    // Fix 3: citations not collapsed
+    expect(v.documentXml).toContain('[1]');
+    expect(v.documentXml).toContain('[4]');
+
+    // Fix 4: URL wrapped without space
+    expect(v.documentXml).toContain('executions');
+    expect(v.documentXml).not.toContain('e xecutions');
+
+    // Fix 6: Arabic normalized (no Presentation Forms-B) and RTL emitted
+    expect(/[\uFE70-\uFEFF]/.test(v.documentXml)).toBe(false);
+    expect(v.documentXml).toContain('<w:rtl/>');
+
+    // Fix 7: explicit page breaks between pages
+    expect(v.documentXml).toContain('<w:br w:type="page"/>');
+  });
+});
