@@ -100,6 +100,7 @@ export async function extractPageIR(
   const parsed = parseOperatorList(opList, cropBox, rotation, opsMap);
 
   const rawSpans: TextSpan[] = [];
+  const usedColorIdx = new Set<number>();
   const mcidStack: Array<number | null> = [];
   for (const it of tc.items || []) {
     if (it.type === 'beginMarkedContent' || it.type === 'beginMarkedContentProps') {
@@ -137,12 +138,82 @@ export async function extractPageIR(
     const italic = /italic|oblique/i.test(cleanFont) || /italic/i.test(it.fontName || '');
 
     const mcid = mcidStack.length ? mcidStack[mcidStack.length - 1] : null;
-    // Match nearest textColorSample from operatorList
+    // Check if pdf.js merged multiple differently-colored showText runs into one tc.item on this baseline
+    const lineSamples = parsed.textColors
+      .map((s, ci) => ({ s, ci }))
+      .filter(({ s, ci }) => !usedColorIdx.has(ci) && Math.abs(s.y - base.y) <= 6 && s.text && s.text.trim().length > 0);
+    const lineDistinctColors = new Set(lineSamples.map(({ s }) => s.color));
+
+    let splitDone = false;
+    if (lineSamples.length >= 2 && lineDistinctColors.size >= 2) {
+      let cursor = 0;
+      const parts: Array<{ sub: string; color: string; ci: number }> = [];
+      for (const { s, ci } of lineSamples) {
+        const needle = s.text!.trim();
+        const found = text.indexOf(needle, cursor);
+        if (found < 0) continue;
+        if (found > cursor) {
+          parts.push({ sub: text.slice(cursor, found), color: parts.length ? parts[parts.length - 1].color : s.color, ci: -1 });
+        }
+        parts.push({ sub: text.slice(found, found + needle.length), color: s.color, ci });
+        cursor = found + needle.length;
+      }
+      if (parts.length >= 2 && cursor > 0) {
+        if (cursor < text.length) {
+          parts.push({ sub: text.slice(cursor), color: parts[parts.length - 1].color, ci: -1 });
+        }
+        let curX = x;
+        const totalChars = Math.max(1, text.length);
+        for (const part of parts) {
+          if (part.ci >= 0) usedColorIdx.add(part.ci);
+          if (!part.sub) continue;
+          const subW = (w * part.sub.length) / totalChars;
+          rawSpans.push({
+            text: part.sub,
+            x: curX,
+            y,
+            w: subW,
+            h,
+            baselineY: base.y,
+            fontName: cleanFont,
+            fontSize,
+            bold,
+            italic,
+            underline: false,
+            strike: false,
+            color: part.color,
+            angle,
+            mcid,
+            isRtl: /[\u0590-\u05FF\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(part.sub),
+          });
+          curX += subW;
+        }
+        splitDone = true;
+      }
+    }
+    if (splitDone) continue;
+
+    // Match nearest unused textColorSample on the same baseline (preserves multi-colored runs on one line)
     let spanColor = '000000';
-    let bestDist = 18;
-    for (const tcSample of parsed.textColors) {
-      const d = Math.hypot(tcSample.x - base.x, tcSample.y - base.y);
-      if (d < bestDist) { bestDist = d; spanColor = tcSample.color; }
+    let bestIdx = -1;
+    let bestScore = Infinity;
+    for (let ci = 0; ci < parsed.textColors.length; ci++) {
+      if (usedColorIdx.has(ci)) continue;
+      const tcSample = parsed.textColors[ci];
+      const dy = Math.abs(tcSample.y - base.y);
+      if (dy > 6) continue;
+      const dx = Math.abs(tcSample.x - base.x);
+      const score = dy * 4 + dx * 0.25;
+      if (score < bestScore) { bestScore = score; bestIdx = ci; spanColor = tcSample.color; }
+    }
+    if (bestIdx >= 0) usedColorIdx.add(bestIdx);
+    else {
+      // Fallback: nearest sample by distance even if already used
+      let bestDist = 18;
+      for (const tcSample of parsed.textColors) {
+        const d = Math.hypot(tcSample.x - base.x, tcSample.y - base.y);
+        if (d < bestDist) { bestDist = d; spanColor = tcSample.color; }
+      }
     }
 
     rawSpans.push({

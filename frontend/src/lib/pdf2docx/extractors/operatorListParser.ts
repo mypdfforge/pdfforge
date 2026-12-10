@@ -12,6 +12,7 @@ export interface TextColorSample {
   x: number;
   y: number;
   color: string;
+  text?: string;
 }
 
 export interface SmallVectorGlyph {
@@ -286,7 +287,14 @@ export function parseOperatorList(
     } else if (fn === OPS.showText || fn === OPS.showSpacedText || fn === OPS.nextLineShowText || fn === OPS.nextLineSetSpacingShowText) {
       const m = mul(ctm, textMat);
       const p = toTopLeftPoint(m[4], m[5], cropBox, rotation);
-      textColors.push({ x: p.x, y: p.y, color: fill || '000000' });
+      const runText = Array.isArray(a[0])
+        ? a[0]
+            .map((g: unknown) =>
+              g && typeof g === 'object' && 'unicode' in g ? String((g as { unicode?: string }).unicode || '') : ''
+            )
+            .join('')
+        : '';
+      textColors.push({ x: p.x, y: p.y, color: fill || '000000', text: runText });
     } else if (fn === OPS.constructPath) {
       pathRects = []; pathLines = []; pathCurves = [];
       const ops = (a[0] as number[]) || [];

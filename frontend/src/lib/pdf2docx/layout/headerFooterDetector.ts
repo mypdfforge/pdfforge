@@ -73,6 +73,9 @@ export function detectHeadersAndFooters(
     const hasPageNumber = samples.some((s) => PAGE_NUM_RE.test(s.text.trim()));
     const blocks = samples.map((s) => {
       const p = paragraphFromLines([s], pw, 11, { marginLeft: 36, marginRight: 36 });
+      if (s.x > pw * 0.35 && pw - s.xEnd <= 80) {
+        p.alignment = 'right';
+      }
       p.spaceAfterPt = 0;
       p.pdfLineWidthPt = undefined;
       return p;

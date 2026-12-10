@@ -179,6 +179,15 @@ export function reconstructTables(
 
         const cellLines = assembleWordLines(cellSpans);
         const cellBlocks = buildParagraphBlocks(cellLines, cx1 - cx0, bodySize, [], [], true);
+        if (cellSpans.length > 0) {
+          const minSX = Math.min(...cellSpans.map((sp) => sp.x));
+          const maxSX = Math.max(...cellSpans.map((sp) => sp.x + sp.w));
+          if (cx1 - maxSX <= 14 && minSX - cx0 > 14) {
+            for (const cb of cellBlocks) {
+              if (cb.type === 'paragraph') cb.alignment = 'right';
+            }
+          }
+        }
         const fillRect = containers.find(
           (rc) =>
             rc.fill &&
@@ -222,6 +231,12 @@ export function reconstructTables(
       );
       return Math.max(rawW, longestWord);
     });
+    const rawTotal = colWidthsPt.reduce((a, b) => a + b, 0);
+    const maxTableW = Math.max(200, X[nC] - X[0] <= 523 ? 523 : X[nC] - X[0]);
+    if (rawTotal > maxTableW) {
+      const k = maxTableW / rawTotal;
+      for (let i = 0; i < colWidthsPt.length; i++) colWidthsPt[i] = Math.max(18, colWidthsPt[i] * k);
+    }
 
     tables.push({
       type: 'table',

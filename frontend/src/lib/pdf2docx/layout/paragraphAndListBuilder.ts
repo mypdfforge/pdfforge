@@ -151,7 +151,11 @@ function detectAlignment(line: WordLine, pageWidth: number, marginLeft: number, 
   const contentW = Math.max(100, pageWidth - marginLeft - marginRight);
   const leftGap = line.x - marginLeft;
   const rightGap = (pageWidth - marginRight) - line.xEnd;
-  if (leftGap > 18 && rightGap > 18 && Math.abs(leftGap - rightGap) <= 14 && line.w < contentW * 0.85) {
+  if (leftGap > 6 && rightGap > 6 && Math.abs(leftGap - rightGap) <= 14 && line.w < contentW * 0.96) {
+    return 'center';
+  }
+  const pageRightGap = pageWidth - line.xEnd;
+  if (line.x > 24 && pageRightGap > 24 && Math.abs(line.x - pageRightGap) <= 14 && line.w < pageWidth * 0.85) {
     return 'center';
   }
   if (rightGap <= 12 && leftGap > contentW * 0.35) return 'right';
@@ -177,6 +181,7 @@ export function paragraphFromLines(
     marginLeft?: number;
     marginRight?: number;
     spaceBeforePt?: number;
+    spaceAfterPt?: number;
     bottomBorder?: { color: string; sz: number } | null;
     inTableCell?: boolean;
     listRef?: string | null;
@@ -252,7 +257,12 @@ export function paragraphFromLines(
       finalSpans = stripMarkerFromSpans(mergedSpans, markerInfo.marker);
     } else if (HIER_PREFIX_RE.test(text) || (markerInfo?.kind === 'number' && !opts?.listRef)) {
       // Preserve literal outline / legal clause numbers (1.1, 14.1, 1.2.1.a) with hanging indent
-      indentLeftPt = Math.min(240, Math.round(indentPt) + 18);
+      const hierMatch = text.match(HIER_PREFIX_RE);
+      const hierDepth =
+        hierMatch && indentPt < 4
+          ? Math.max(0, hierMatch[1].replace(/\.$/, '').split('.').length - 1)
+          : 0;
+      indentLeftPt = Math.min(240, Math.round(indentPt) + hierDepth * 18 + 18);
       hangingPt = 18;
     } else if (indentPt >= 10 && !opts?.inTableCell) {
       indentLeftPt = Math.min(240, Math.round(indentPt));
@@ -282,8 +292,8 @@ export function paragraphFromLines(
     spans: finalSpans,
     headingLevel,
     alignment: align,
-    spaceBeforePt: opts?.isCode ? 0 : (opts?.spaceBeforePt ?? 0),
-    spaceAfterPt: opts?.isCode ? 1 : headingLevel ? 6 : 4,
+    spaceBeforePt: opts?.spaceBeforePt ?? 0,
+    spaceAfterPt: opts?.spaceAfterPt ?? (opts?.isCode ? 1 : headingLevel ? 6 : 4),
     bottomBorder: opts?.bottomBorder ?? null,
     list,
     indentLeftPt: indentLeftPt || undefined,
@@ -430,7 +440,8 @@ export function buildParagraphBlocks(
       para: paragraphFromLines(g.lines, g.box ? g.box.x + g.box.w : pageWidth, bodySize, {
         marginLeft: effLeft,
         marginRight: effRight,
-        spaceBeforePt: gap > 6 ? Math.min(36, Math.round(gap - 2)) : 0,
+        spaceBeforePt: gap > 1 ? Math.min(36, Math.round(gap)) : 0,
+        spaceAfterPt: 0,
         bottomBorder: div ? { color: div.stroke || 'A6A6A6', sz: Math.max(4, Math.round(div.lineWidth * 8)) } : null,
         inTableCell,
         listRef: listRefs[idx],
@@ -451,7 +462,14 @@ export function buildParagraphBlocks(
     if (box && (box.fill || box.stroke)) {
       const grouped: ParagraphBlock[] = [paras[k].para];
       let m = k + 1;
-      while (m < paras.length && paras[m].box === box) {
+      while (
+        m < paras.length &&
+        (paras[m].box === box ||
+          (paras[k].para.isCode &&
+            paras[m].para.isCode &&
+            paras[m].para.y >= box.y - 2 &&
+            paras[m].para.y + paras[m].para.h <= box.y + box.h + 2))
+      ) {
         grouped.push(paras[m].para);
         m++;
       }

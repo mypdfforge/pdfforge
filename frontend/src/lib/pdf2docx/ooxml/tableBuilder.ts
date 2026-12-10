@@ -96,7 +96,7 @@ export function renderColumnsXml(colBlock: ColumnBlock, ctx: CompileCtx): string
       const shade = colBlock.colShading?.[idx];
       const shdXml = shade ? `<w:shd w:val="clear" w:color="auto" w:fill="${normHex(shade, 'FFFFFF')}"/>` : '';
       const content = blocks.length ? blocks.map((cb) => renderBlockXml(cb, ctx, cw / 20 - 12)).join('') : '<w:p/>';
-      return `<w:tc><w:tcPr><w:tcW w:w="${cw}" w:type="dxa"/>${shdXml}<w:tcMar><w:top w:w="80" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tcMar></w:tcPr>${content}</w:tc>`;
+      return `<w:tc><w:tcPr><w:tcW w:w="${cw}" w:type="dxa"/>${shdXml}<w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="40" w:type="dxa"/><w:right w:w="40" w:type="dxa"/></w:tcMar></w:tcPr>${content}</w:tc>`;
     })
     .join('');
 

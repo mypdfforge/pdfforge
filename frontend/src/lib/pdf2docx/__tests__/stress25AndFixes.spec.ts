@@ -93,6 +93,29 @@ describe('Fixes 1-7 surgical regression suite', () => {
     expect(/[\u0600-\u06FF]/.test(norm)).toBe(true);
   });
 
+  it('Fix 8: hierarchical outline indentation & single code box grouping', () => {
+    const outLines = assembleWordLines([
+      span('1.1 Subitem', 54, 100, 80),
+      span('1.1.1 Deep', 54, 122, 80),
+    ]);
+    const outBlocks = buildParagraphBlocks(outLines, 595, 11, [], []);
+    expect(outBlocks).toHaveLength(2);
+    if (outBlocks[0].type === 'paragraph' && outBlocks[1].type === 'paragraph') {
+      expect(outBlocks[0].indentLeftPt).toBe(36);
+      expect(outBlocks[1].indentLeftPt).toBe(54);
+      expect(outBlocks[1].spaceBeforePt).toBeGreaterThan(0);
+    }
+
+    const codeBox: VectorRect = { x: 50, y: 200, w: 480, h: 80, fill: 'F1F5F9', stroke: null, lineWidth: 1, alpha: 1 };
+    const codeLines = assembleWordLines([
+      { ...span('def foo():', 60, 210, 80), fontName: 'Courier' },
+      { ...span('return 42', 72, 238, 80), fontName: 'Courier' },
+    ]);
+    const codeBlocks = buildParagraphBlocks(codeLines, 595, 11, [], [codeBox]);
+    expect(codeBlocks).toHaveLength(1);
+    expect(codeBlocks[0].type).toBe('table');
+  });
+
   it('25-page stress PDF verification gate (test_25pages_output.pdf)', async () => {
     const pdfPath = path.resolve(process.cwd(), '../test_25pages_output.pdf');
     if (!fs.existsSync(pdfPath)) return;
@@ -123,7 +146,16 @@ describe('Fixes 1-7 surgical regression suite', () => {
     // Fix 7: explicit page breaks between pages
     expect(v.documentXml).toContain('<w:br w:type="page"/>');
 
-    // Text colors extracted (white on dark headers + colored runs)
+    // Text colors extracted (white on dark headers + distinct multi-colored runs in Section 09)
     expect(v.documentXml).toContain('<w:color w:val="FFFFFF"/>');
+    const sec09Idx = v.documentXml.indexOf('Multi-Colored Runs');
+    expect(sec09Idx).toBeGreaterThan(-1);
+    const sec09Slice = v.documentXml.slice(sec09Idx, sec09Idx + 2500);
+    const distinctColors = new Set([...sec09Slice.matchAll(/<w:color w:val="([0-9A-F]{6})"\/>/g)].map((m) => m[1]));
+    expect(distinctColors.size).toBeGreaterThanOrEqual(4);
+
+    // Centered Page 1 title & right-aligned TOC page cell
+    expect(v.documentXml).toContain('<w:jc w:val="center"/>');
+    expect(v.documentXml).toContain('<w:jc w:val="right"/>');
   });
 });
