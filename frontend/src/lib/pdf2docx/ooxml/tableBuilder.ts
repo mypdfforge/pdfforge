@@ -30,11 +30,15 @@ export function renderTableXml(tbl: TableBlock, ctx: CompileCtx): string {
     ? `<w:tblBorders>${(['top', 'left', 'bottom', 'right', 'insideH', 'insideV'] as const).map((t) => `<w:${t} w:val="none" w:sz="0" w:space="0" w:color="auto"/>`).join('')}</w:tblBorders>`
     : '';
 
+  const isDense = tbl.rows.length >= 10;
   const rowsXml = tbl.rows
     .map((row) => {
       const trPr: string[] = ['<w:cantSplit/>'];
       if (row.isHeader) trPr.push('<w:tblHeader/>');
-      if (row.heightPt) trPr.push(`<w:trHeight w:val="${ptToTwips(row.heightPt, 160)}" w:hRule="atLeast"/>`);
+      if (row.heightPt) {
+        const hPt = isDense ? Math.max(12, row.heightPt * 0.9) : row.heightPt;
+        trPr.push(`<w:trHeight w:val="${ptToTwips(hPt, 160)}" w:hRule="atLeast"/>`);
+      }
 
       let colIdx = 0;
       const cellsXml = row.cells
@@ -56,7 +60,7 @@ export function renderTableXml(tbl: TableBlock, ctx: CompileCtx): string {
           if (cell.fill) {
             tcPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${normHex(cell.fill, 'FFFFFF')}"/>`);
           }
-          const pad = cell.paddingPt ?? { top: 3, bottom: 3, left: 5, right: 5 };
+          const pad = isDense ? { top: 1, bottom: 1, left: 4, right: 4 } : (cell.paddingPt ?? { top: 3, bottom: 3, left: 5, right: 5 });
           tcPr.push(
             `<w:tcMar><w:top w:w="${ptToTwips(pad.top)}" w:type="dxa"/><w:bottom w:w="${ptToTwips(pad.bottom)}" w:type="dxa"/><w:left w:w="${ptToTwips(pad.left)}" w:type="dxa"/><w:right w:w="${ptToTwips(pad.right)}" w:type="dxa"/></w:tcMar>`
           );

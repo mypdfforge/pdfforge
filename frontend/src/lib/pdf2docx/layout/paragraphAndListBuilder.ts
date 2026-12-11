@@ -292,6 +292,14 @@ export function paragraphFromLines(
   const y = Math.min(...lines.map((l) => l.y));
   const xEnd = Math.max(...lines.map((l) => l.xEnd));
   const yEnd = Math.max(...lines.map((l) => l.y + l.h));
+  const lineDeltas: number[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const d = lines[i].baselineY - lines[i - 1].baselineY;
+    if (d >= first.fontSize * 0.9 && d <= first.fontSize * 2.2) lineDeltas.push(d);
+  }
+  const lineHeightPt = lineDeltas.length
+    ? Math.round((lineDeltas.reduce((a, b) => a + b, 0) / lineDeltas.length) * 10) / 10
+    : undefined;
 
   return {
     type: 'paragraph',
@@ -306,6 +314,7 @@ export function paragraphFromLines(
     alignment: align,
     spaceBeforePt: opts?.spaceBeforePt ?? 0,
     spaceAfterPt: opts?.spaceAfterPt ?? (opts?.isCode ? 1 : headingLevel ? 6 : 4),
+    lineHeightPt,
     bottomBorder: opts?.bottomBorder ?? null,
     list,
     indentLeftPt: indentLeftPt || undefined,
@@ -424,7 +433,7 @@ export function buildParagraphBlocks(
     const hangingReturn = prevIsList && next.x < prev.x - 4;
     const xOk = Math.abs(prev.x - next.x) <= 24 || hangingReturn;
 
-    if (sameBox && sameSize && leadingOk && !nextBreaks && !(prevIsList && !hangingReturn && next.x <= prev.x + 2) && (prevFillRatio >= minFill || hangingReturn) && xOk) {
+    if (sameBox && sameSize && leadingOk && !nextBreaks && !(prevIsList && !hangingReturn && prevFillRatio < 0.78 && next.x <= prev.x + 2) && (prevFillRatio >= minFill || hangingReturn) && xOk) {
       curGroup.push(next);
     } else {
       rawGroups.push({ lines: curGroup, isCode: false, box: curBox });

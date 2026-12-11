@@ -71,7 +71,11 @@ export function renderParagraphXml(p: ParagraphBlock, ctx: CompileCtx): string {
 
   const before = ptToTwips(p.spaceBeforePt ?? 0);
   const after = ptToTwips(p.spaceAfterPt ?? 4);
-  pPr.push(`<w:spacing w:before="${before}" w:after="${after}" w:line="264" w:lineRule="auto"/>`);
+  const lineMult =
+    p.lineHeightPt && p.fontSize > 0
+      ? Math.min(480, Math.max(240, Math.round((p.lineHeightPt / p.fontSize) * 240)))
+      : 264;
+  pPr.push(`<w:spacing w:before="${before}" w:after="${after}" w:line="${lineMult}" w:lineRule="auto"/>`);
 
   const pRtl = p.isRtl || /[\u0590-\u05FF\u0600-\u06FF]/.test(p.text);
   if (pRtl) pPr.push('<w:bidi/>');

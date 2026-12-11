@@ -159,6 +159,7 @@ export interface ParagraphBlock {
   alignment: 'left' | 'center' | 'right' | 'both';
   spaceBeforePt?: number;
   spaceAfterPt?: number;
+  lineHeightPt?: number;
   bottomBorder?: { color: string; sz: number } | null;
   shading?: string | null;
   border?: { color: string; sz: number } | null;
