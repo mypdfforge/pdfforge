@@ -77,7 +77,7 @@ export function detectHeadersAndFooters(
         p.alignment = 'right';
       }
       p.spaceAfterPt = 0;
-      p.pdfLineWidthPt = undefined;
+      p.pdfLineWidthPt = s.w;
       return p;
     });
     return { blocks, hasPageNumber };

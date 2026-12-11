@@ -106,14 +106,22 @@ describe('Fixes 1-7 surgical regression suite', () => {
       expect(outBlocks[1].spaceBeforePt).toBeGreaterThan(0);
     }
 
-    const codeBox: VectorRect = { x: 50, y: 200, w: 480, h: 80, fill: 'F1F5F9', stroke: null, lineWidth: 1, alpha: 1 };
+    const codeBox1: VectorRect = { x: 50, y: 200, w: 480, h: 35, fill: 'F1F5F9', stroke: null, lineWidth: 1, alpha: 1 };
+    const codeBox2: VectorRect = { x: 50, y: 245, w: 480, h: 35, fill: 'F1F5F9', stroke: null, lineWidth: 1, alpha: 1 };
     const codeLines = assembleWordLines([
       { ...span('def foo():', 60, 210, 80), fontName: 'Courier' },
-      { ...span('return 42', 72, 238, 80), fontName: 'Courier' },
+      { ...span('return 42', 72, 255, 80), fontName: 'Courier' },
     ]);
-    const codeBlocks = buildParagraphBlocks(codeLines, 595, 11, [], [codeBox]);
+    const codeBlocks = buildParagraphBlocks(codeLines, 595, 11, [], [codeBox1, codeBox2]);
     expect(codeBlocks).toHaveLength(1);
     expect(codeBlocks[0].type).toBe('table');
+
+    const narrowCellLines = assembleWordLines([
+      span('Cost of Goods Sold', 10, 100, 110),
+      span('(COGS) line two', 10, 114, 110),
+    ]);
+    const cellBlocks = buildParagraphBlocks(narrowCellLines, 130, 11, [], [], true);
+    expect(cellBlocks[0].type === 'paragraph' && cellBlocks[0].alignment).toBe('left');
   });
 
   it('25-page stress PDF verification gate (test_25pages_output.pdf)', async () => {

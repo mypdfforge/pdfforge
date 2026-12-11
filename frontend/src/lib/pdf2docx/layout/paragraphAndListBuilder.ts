@@ -147,15 +147,27 @@ export function computeBodyFontSize(pagesLines: WordLine[][]): number {
   return best;
 }
 
-function detectAlignment(line: WordLine, pageWidth: number, marginLeft: number, marginRight: number): 'left' | 'center' | 'right' | 'both' {
+function detectAlignment(
+  line: WordLine,
+  pageWidth: number,
+  marginLeft: number,
+  marginRight: number,
+  inTableCell = false
+): 'left' | 'center' | 'right' | 'both' {
   const contentW = Math.max(100, pageWidth - marginLeft - marginRight);
   const leftGap = line.x - marginLeft;
   const rightGap = (pageWidth - marginRight) - line.xEnd;
+  if (inTableCell) {
+    if (leftGap > 18 && rightGap > 18 && Math.abs(leftGap - rightGap) <= 8 && line.w < contentW * 0.85) {
+      return 'center';
+    }
+    return 'left';
+  }
   if (leftGap > 6 && rightGap > 6 && Math.abs(leftGap - rightGap) <= 14 && line.w < contentW * 0.96) {
     return 'center';
   }
   const pageRightGap = pageWidth - line.xEnd;
-  if (line.x > 24 && pageRightGap > 24 && Math.abs(line.x - pageRightGap) <= 14 && line.w < pageWidth * 0.85) {
+  if (line.x > 24 && pageRightGap > 24 && Math.abs(line.x - pageRightGap) <= 10 && line.w < pageWidth * 0.85 && line.w >= 100) {
     return 'center';
   }
   if (rightGap <= 12 && leftGap > contentW * 0.35) return 'right';
@@ -272,9 +284,9 @@ export function paragraphFromLines(
   const align =
     opts?.isCode
       ? 'left'
-      : lines.length >= 2 && lines.slice(0, -1).every((l) => l.w >= colW * 0.85)
+      : !opts?.inTableCell && colW >= 220 && lines.length >= 2 && lines.slice(0, -1).every((l) => l.w >= colW * 0.88)
       ? 'both'
-      : detectAlignment(first, pageWidth, marginLeft, marginRight);
+      : detectAlignment(first, pageWidth, marginLeft, marginRight, opts?.inTableCell);
 
   const x = Math.min(...lines.map((l) => l.x));
   const y = Math.min(...lines.map((l) => l.y));
@@ -402,11 +414,13 @@ export function buildParagraphBlocks(
     const dy = next.y - (prev.y + prev.h);
     const sameSize = Math.abs(prev.fontSize - next.fontSize) <= 1.2;
     const sameBox = curBox === nextBox;
-    const leadingOk = dy >= -2 && dy <= Math.max(medH * 0.75, 10) && (prev.h + dy) <= medH * 1.45;
+    const leadingOk = curBox
+      ? dy >= -2 && dy <= Math.max(medH * 1.1, 14)
+      : dy >= -2 && dy <= Math.max(medH * 0.75, 10) && (prev.h + dy) <= medH * 1.45;
     const nextBreaks = BREAK_NEXT_RE.test(next.text.trim()) || HIER_PREFIX_RE.test(next.text.trim());
     const prevIsList = !!parseStrictListMarker(prev.text, Math.max(0, prev.x - boxLeft)) || HIER_PREFIX_RE.test(prev.text);
     const prevFillRatio = (prev.xEnd - boxLeft) / boxW;
-    const minFill = curBox ? 0.65 : 0.82;
+    const minFill = curBox ? 0.52 : 0.82;
     const hangingReturn = prevIsList && next.x < prev.x - 4;
     const xOk = Math.abs(prev.x - next.x) <= 24 || hangingReturn;
 
@@ -461,15 +475,20 @@ export function buildParagraphBlocks(
     const { box } = paras[k];
     if (box && (box.fill || box.stroke)) {
       const grouped: ParagraphBlock[] = [paras[k].para];
+      let lastBox = box;
       let m = k + 1;
       while (
         m < paras.length &&
-        (paras[m].box === box ||
+        (paras[m].box === lastBox ||
           (paras[k].para.isCode &&
             paras[m].para.isCode &&
-            paras[m].para.y >= box.y - 2 &&
-            paras[m].para.y + paras[m].para.h <= box.y + box.h + 2))
+            ((paras[m].para.y >= lastBox.y - 2 && paras[m].para.y + paras[m].para.h <= lastBox.y + lastBox.h + 2) ||
+              (paras[m].box &&
+                Math.abs(paras[m].box!.x - lastBox.x) <= 6 &&
+                Math.abs(paras[m].box!.w - lastBox.w) <= 6 &&
+                paras[m].box!.y - (lastBox.y + lastBox.h) <= 32))))
       ) {
+        if (paras[m].box) lastBox = paras[m].box!;
         grouped.push(paras[m].para);
         m++;
       }

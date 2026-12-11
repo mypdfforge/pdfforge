@@ -215,7 +215,17 @@ export function reconstructTables(
         });
         c = c2;
       }
-      rows.push({ cells, heightPt: Math.max(12, yBot - yTop), isHeader: r === 0 });
+      rows.push({ cells, heightPt: Math.max(12, yBot - yTop), isHeader: false });
+    }
+
+    if (rows.length >= 2) {
+      const r0HasFill = rows[0].cells.some((c) => c.fill && c.fill !== 'FFFFFF');
+      const r1HasFill = rows[1].cells.some((c) => c.fill && c.fill !== 'FFFFFF');
+      const r0Bold = rows[0].cells.every((c) => c.blocks.every((b) => b.type === 'paragraph' && b.spans.every((s) => s.bold)));
+      const r1Bold = rows[1].cells.every((c) => c.blocks.every((b) => b.type === 'paragraph' && b.spans.every((s) => s.bold)));
+      if ((r0HasFill && !r1HasFill) || (r0Bold && !r1Bold)) {
+        rows[0].isHeader = true;
+      }
     }
 
     const colWidthsPt = Array.from({ length: nC }, (_, i) => {
