@@ -9,12 +9,14 @@ import type {
   WordLine,
 } from './types';
 import { extractPageIR } from './extractors/pdfjsExtractor';
+import { hasCorruptedUnicode, isCorruptedText } from './extractors/pageNormalizer';
 import { renderPdfRegion } from './extractors/pdfiumRasterizer';
 import { classifyVectors } from './layout/vectorClassifier';
 import { detectHeadersAndFooters, filterWatermarks } from './layout/headerFooterDetector';
 import { assembleWordLines, computeBodyFontSize } from './layout/paragraphAndListBuilder';
 import { reconstructTables } from './layout/tableReconstructor';
 import { solveReadingOrderAndColumns } from './layout/columnAndReadingOrder';
+import { applyMlTitleHints, detectPageLayoutMl } from './layout/mlLayoutDetector';
 import { runScannedPageOcr } from './layout/ocrFallback';
 import { compileDocx } from './ooxml/docxCompiler';
 
@@ -53,6 +55,8 @@ export async function convertPdfToDocxCore(
     vectorDpi = 300,
     detectHeadersFooters = true,
     fontCondensation = true,
+    useMlLayout = false,
+    mlLayoutModelUrl,
     pageRange,
     password = '',
     signal,
@@ -109,6 +113,30 @@ export async function convertPdfToDocxCore(
               ir.images.push({ x: 0, y: 0, w: ir.width, h: ir.height, data: rendered.png, ext: 'png', pxW: rendered.pxW, pxH: rendered.pxH });
             } catch { /* ignore */ }
           }
+        } else if (!ir.isScanned && enableOcr && hasCorruptedUnicode(ir.spans)) {
+          // Hybrid ToUnicode fallback: replace only garbled/PUA spans via OCR crop
+          try {
+            const bad = ir.spans.filter((s) => isCorruptedText(s.text));
+            const clean = ir.spans.filter((s) => !isCorruptedText(s.text));
+            const minX = Math.max(0, Math.min(...bad.map((s) => s.x)) - 4);
+            const minY = Math.max(0, Math.min(...bad.map((s) => s.y)) - 4);
+            const maxX = Math.min(ir.width, Math.max(...bad.map((s) => s.x + s.w)) + 4);
+            const maxY = Math.min(ir.height, Math.max(...bad.map((s) => s.y + s.h)) + 4);
+            const ocrSpans = await runScannedPageOcr(bytes, p - 1, ir.width, ir.height, vectorDpi, password, {
+              x: minX,
+              y: minY,
+              w: Math.max(12, maxX - minX),
+              h: Math.max(12, maxY - minY),
+            });
+            if (ocrSpans.length) {
+              ir.spans = [...clean, ...ocrSpans];
+              ocrPagesProcessed++;
+            }
+          } catch { /* keep vector spans */ }
+        }
+        if ((useMlLayout || ir.isScanned) && mlLayoutModelUrl) {
+          const mlBoxes = await detectPageLayoutMl(bytes, p - 1, ir.width, ir.height, mlLayoutModelUrl, password);
+          applyMlTitleHints(mlBoxes, ir.spans, ir.structRoles);
         }
         irs.push(ir);
       } finally {

@@ -5,6 +5,8 @@ export interface PdfToDocxOptions {
   vectorDpi?: number;
   detectHeadersFooters?: boolean;
   fontCondensation?: boolean;
+  useMlLayout?: boolean;
+  mlLayoutModelUrl?: string;
   pageRange?: { start: number; end: number };
   password?: string;
   signal?: AbortSignal;

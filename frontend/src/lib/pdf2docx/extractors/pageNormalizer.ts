@@ -113,3 +113,25 @@ export function joinWrappedLineText(prevText: string, nextText: string): string 
   if (/\s$/.test(a)) return a + b;
   return `${a} ${b}`;
 }
+
+const KNOWN_SYMBOL_PUA = new Set(['\uF0B7', '\uF0A7', '\uF076']);
+
+/** Detect broken ToUnicode / garbled font spans (replacement chars or unknown PUA glyphs). */
+export function isCorruptedText(text: string): boolean {
+  if (!text) return false;
+  let bad = 0;
+  let total = 0;
+  for (const ch of text) {
+    if (/\s/.test(ch)) continue;
+    total++;
+    const cp = ch.codePointAt(0) ?? 0;
+    if (ch === '\uFFFD' || (cp >= 0xe000 && cp <= 0xf8ff && !KNOWN_SYMBOL_PUA.has(ch))) {
+      bad++;
+    }
+  }
+  return total > 0 && bad / total >= 0.25;
+}
+
+export function hasCorruptedUnicode(spans: TextSpan[]): boolean {
+  return spans.some((s) => isCorruptedText(s.text));
+}

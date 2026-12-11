@@ -3,7 +3,9 @@ import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { convertPdfToDocxCore } from '../index';
 import { validateDocxArchive } from './ooxmlValidator';
-import { normalizePdfText } from '../extractors/pageNormalizer';
+import { normalizePdfText, hasCorruptedUnicode, isCorruptedText } from '../extractors/pageNormalizer';
+import { estimateSkewAngleDeg } from '../layout/ocrFallback';
+import { applyMlTitleHints, decodeAndNmsDetections } from '../layout/mlLayoutDetector';
 import { assembleWordLines, buildParagraphBlocks, parseStrictListMarker } from '../layout/paragraphAndListBuilder';
 import { reconstructTables } from '../layout/tableReconstructor';
 import type { TextSpan, VectorRect } from '../types';
@@ -122,6 +124,30 @@ describe('Fixes 1-7 surgical regression suite', () => {
     ]);
     const cellBlocks = buildParagraphBlocks(narrowCellLines, 130, 11, [], [], true);
     expect(cellBlocks[0].type === 'paragraph' && cellBlocks[0].alignment).toBe('left');
+  });
+
+  it('Part B: ToUnicode corruption detector, deskew estimator, and ML layout NMS/hints', () => {
+    expect(isCorruptedText('\uFFFD\uFFFD\uE100abc')).toBe(true);
+    expect(isCorruptedText('• Bullet text')).toBe(false);
+    expect(hasCorruptedUnicode([span('\uE012\uE013\uE014', 50, 50, 40)])).toBe(true);
+
+    // Deskew estimator returns 0 on blank/uniform image without crashing
+    const blank = new Uint8ClampedArray(100 * 100 * 4).fill(255);
+    expect(estimateSkewAngleDeg(blank, 100, 100)).toBe(0);
+
+    // ML layout NMS keeps highest-scoring overlapping box and tags title spans
+    const raw = new Float32Array([
+      10, 10, 200, 40, 0.9, 1,
+      12, 12, 198, 38, 0.7, 1,
+    ]);
+    const boxes = decodeAndNmsDetections(raw, [1, 2, 6], 1, 1);
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0].label).toBe('title');
+    const roles = new Map<number, any>();
+    const sp = span('Chapter 1', 20, 15, 80);
+    applyMlTitleHints(boxes, [sp], roles);
+    expect(sp.mcid).toBeDefined();
+    expect(roles.get(sp.mcid!)).toBe('H2');
   });
 
   it('25-page stress PDF verification gate (test_25pages_output.pdf)', async () => {
