@@ -1,9 +1,11 @@
 import type { ColumnBlock, DocBlock, VectorLine, VectorRect, WordLine } from '../types';
 import { buildParagraphBlocks } from './paragraphAndListBuilder';
 
-function horizontalCut(items: WordLine[]): [WordLine[], WordLine[]] | null {
+function horizontalCut(items: WordLine[], containers: VectorRect[]): [WordLine[], WordLine[]] | null {
   if (items.length < 2) return null;
   const s = [...items].sort((a, b) => a.y - b.y);
+  const boxOf = (l: WordLine) =>
+    containers.find((c) => (c.fill || c.stroke) && c.w > 80 && c.x <= l.x + 6 && c.x + c.w >= l.xEnd - 6 && c.y <= l.y + 6 && c.y + c.h >= l.y + l.h - 6);
   let maxEnd = s[0].y + s[0].h;
   let best = 0;
   let bestGap = 0;
@@ -11,6 +13,11 @@ function horizontalCut(items: WordLine[]): [WordLine[], WordLine[]] | null {
     maxEnd = Math.max(maxEnd, s[i].y + s[i].h);
     const gap = s[i + 1].y - maxEnd;
     if (gap >= 12 && gap > bestGap) {
+      const b1 = boxOf(s[i]);
+      const b2 = boxOf(s[i + 1]);
+      if (b1 && b2 && (b1 === b2 || (Math.abs(b1.x - b2.x) <= 6 && Math.abs(b1.w - b2.w) <= 6 && gap <= 48))) {
+        continue;
+      }
       bestGap = gap;
       best = i + 1;
     }
@@ -56,7 +63,7 @@ export function solveReadingOrderAndColumns(
       return buildParagraphBlocks(band, pageWidth, bodySize, dividers, containers);
     }
 
-    const h = horizontalCut(band);
+    const h = horizontalCut(band, containers);
     if (h) {
       return [...solveBand(h[0], depth + 1), ...solveBand(h[1], depth + 1)];
     }

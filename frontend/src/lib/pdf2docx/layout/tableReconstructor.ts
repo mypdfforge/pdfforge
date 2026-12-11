@@ -260,8 +260,17 @@ export function reconstructTables(
     });
   }
 
-  // 2. Borderless / Whitespace tables on remaining spans
-  const leftOver = spans.filter((sp) => !usedSpans.has(sp));
+  // 2. Borderless / Whitespace tables on remaining spans (exclude shaded callouts/code boxes & monospace runs)
+  const leftOver = spans.filter((sp) => {
+    if (usedSpans.has(sp)) return false;
+    if (/courier|consolas|monaco|menlo|fira\s*code|jetbrains|mono/i.test(sp.fontName || '')) return false;
+    const cx = sp.x + sp.w / 2;
+    const cy = sp.y + sp.h / 2;
+    const inShadedBox = containers.some(
+      (c) => c.fill && c.fill !== 'FFFFFF' && c.w > 80 && cx >= c.x - 2 && cx <= c.x + c.w + 2 && cy >= c.y - 2 && cy <= c.y + c.h + 2
+    );
+    return !inShadedBox;
+  });
   const wsLines = assembleWordLines(leftOver);
   const splitRowSegments = (l: WordLine) => {
     const segsRow: Array<{ x0: number; x1: number; spans: TextSpan[]; text: string }> = [];
@@ -354,6 +363,11 @@ export function reconstructTables(
           );
           return Math.max(48, spanW, maxCellW);
         });
+        const wsTotal = colWidthsPt.reduce((a, b) => a + b, 0);
+        if (wsTotal > 523) {
+          const k = 523 / wsTotal;
+          for (let ci = 0; ci < colWidthsPt.length; ci++) colWidthsPt[ci] = Math.max(24, colWidthsPt[ci] * k);
+        }
 
         tables.push({
           type: 'table',

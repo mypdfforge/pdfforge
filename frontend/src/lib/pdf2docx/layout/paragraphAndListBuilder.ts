@@ -481,12 +481,11 @@ export function buildParagraphBlocks(
         m < paras.length &&
         (paras[m].box === lastBox ||
           (paras[k].para.isCode &&
-            paras[m].para.isCode &&
-            ((paras[m].para.y >= lastBox.y - 2 && paras[m].para.y + paras[m].para.h <= lastBox.y + lastBox.h + 2) ||
+            ((paras[m].para.isCode && paras[m].para.y >= lastBox.y - 2 && paras[m].para.y + paras[m].para.h <= lastBox.y + lastBox.h + 2) ||
               (paras[m].box &&
                 Math.abs(paras[m].box!.x - lastBox.x) <= 6 &&
                 Math.abs(paras[m].box!.w - lastBox.w) <= 6 &&
-                paras[m].box!.y - (lastBox.y + lastBox.h) <= 32))))
+                paras[m].box!.y - (lastBox.y + lastBox.h) <= 48))))
       ) {
         if (paras[m].box) lastBox = paras[m].box!;
         grouped.push(paras[m].para);

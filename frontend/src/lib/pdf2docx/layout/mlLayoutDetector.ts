@@ -28,13 +28,14 @@ async function loadModelBytes(url: string): Promise<ArrayBuffer> {
   return await res.arrayBuffer();
 }
 
-async function getSession(modelUrl: string): Promise<{ run: (feeds: Record<string, unknown>) => Promise<Record<string, { data: Float32Array; dims: number[] }>>; inputNames: string[]; ort: typeof import('onnxruntime-web') }> {
-  const ort = await import('onnxruntime-web');
+async function getSession(modelUrl: string): Promise<{ run: (feeds: Record<string, unknown>) => Promise<Record<string, { data: Float32Array; dims: number[] }>>; inputNames: string[]; ort: any }> {
+  const ortMod = (globalThis as any).ort;
+  if (!ortMod) throw new Error('onnxruntime-web (globalThis.ort) is not loaded');
   if (!sessionCache.has(modelUrl)) {
     sessionCache.set(
       modelUrl,
       loadModelBytes(modelUrl).then((buf) =>
-        ort.InferenceSession.create(new Uint8Array(buf), {
+        ortMod.InferenceSession.create(new Uint8Array(buf), {
           executionProviders: ['webgpu', 'wasm'],
         })
       )
@@ -44,7 +45,7 @@ async function getSession(modelUrl: string): Promise<{ run: (feeds: Record<strin
     run: (feeds: Record<string, unknown>) => Promise<Record<string, { data: Float32Array; dims: number[] }>>;
     inputNames: string[];
   };
-  return { ...sess, ort };
+  return { ...sess, ort: ortMod };
 }
 
 function iou(a: Rect, b: Rect): number {

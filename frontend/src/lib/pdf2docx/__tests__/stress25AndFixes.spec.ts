@@ -191,5 +191,25 @@ describe('Fixes 1-7 surgical regression suite', () => {
     // Centered Page 1 title & right-aligned TOC page cell
     expect(v.documentXml).toContain('<w:jc w:val="center"/>');
     expect(v.documentXml).toContain('<w:jc w:val="right"/>');
+
+    // TOC has NO repeated <w:tblHeader/>
+    const sec02Start = v.documentXml.indexOf('Section 02:');
+    const sec03Start = v.documentXml.indexOf('Section 03:');
+    expect(sec02Start).toBeGreaterThan(-1);
+    expect(sec03Start).toBeGreaterThan(sec02Start);
+    expect(v.documentXml.slice(sec02Start, sec03Start)).not.toContain('<w:tblHeader/>');
+
+    // Section 13 has exactly 1 code-box <w:tbl>
+    const sec13Start = v.documentXml.indexOf('Section 13:');
+    const sec14Start = v.documentXml.indexOf('Section 14:');
+    expect(sec13Start).toBeGreaterThan(-1);
+    expect(sec14Start).toBeGreaterThan(sec13Start);
+    const sec13Tables = v.documentXml.slice(sec13Start, sec14Start).match(/<w:tbl>/g) || [];
+    expect(sec13Tables).toHaveLength(1);
+
+    // Section 16 has NO falsely centered wrap orphans
+    const sec16Start = v.documentXml.indexOf('Section 16:');
+    const sec17Start = v.documentXml.indexOf('Section 17:');
+    expect(v.documentXml.slice(sec16Start, sec17Start)).not.toContain('<w:jc w:val="center"/>');
   });
 });
