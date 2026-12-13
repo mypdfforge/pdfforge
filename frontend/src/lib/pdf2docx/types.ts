@@ -60,6 +60,8 @@ export interface TextSpan {
   mcid?: number | null;
   linkUri?: string | null;
   isRtl?: boolean;
+  /** Generic family hint from the PDF font descriptor (used when the font name is not a real Word font). */
+  fontClass?: 'sans' | 'serif' | 'mono';
   renderMode?: number;
   alpha?: number;
 }
@@ -172,6 +174,24 @@ export interface ParagraphBlock {
   fontSize: number;
   isPageBreak?: boolean;
   isRtl?: boolean;
+  /** Native Word paragraph box (shaded/bordered callout or code block) - replaces 1x1 tables. */
+  box?: ParagraphBox | null;
+  /** Zero-text paragraph that only reserves vertical space (separates adjacent boxes/tables). */
+  isSpacer?: boolean;
+  /** Force a page break before this paragraph (page start). */
+  pageBreakBefore?: boolean;
+}
+
+export interface ParagraphBox {
+  fill: string | null;
+  stroke: string | null;
+  strokeSz: number;
+  leftColor?: string | null;
+  leftSz?: number;
+  /** Absolute geometry of the source container (page points, top-left origin). */
+  x: number;
+  w: number;
+  padPt: number;
 }
 
 export interface CellBorder {

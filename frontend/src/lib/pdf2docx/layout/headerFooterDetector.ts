@@ -73,9 +73,13 @@ export function detectHeadersAndFooters(
     const hasPageNumber = samples.some((s) => PAGE_NUM_RE.test(s.text.trim()));
     const blocks = samples.map((s) => {
       const p = paragraphFromLines([s], pw, 11, { marginLeft: 36, marginRight: 36 });
-      if (s.x > pw * 0.35 && pw - s.xEnd <= 80) {
-        p.alignment = 'right';
-      }
+      const cx = (s.x + s.xEnd) / 2;
+      const rightGap = pw - s.xEnd;
+      if (Math.abs(cx - pw / 2) <= 8 && s.x > 24) p.alignment = 'center';
+      else if (s.x > pw * 0.35 && rightGap <= 80) p.alignment = 'right';
+      else p.alignment = 'left';
+      // Alignment axis must be the text area, not an indented one
+      if (p.alignment !== 'left') { p.indentLeftPt = undefined; p.hangingPt = undefined; }
       p.spaceAfterPt = 0;
       p.pdfLineWidthPt = s.w;
       return p;

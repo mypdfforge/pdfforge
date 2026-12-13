@@ -314,6 +314,19 @@ export function reconstructTables(
         continue;
       }
 
+      // Reject side-by-side flowing prose (editorial columns): long wrapped segments on a uniform line pitch.
+      // Real tables have short cells and/or irregular row gaps. Columns are emitted as native <w:cols> instead.
+      const segLens = bandRows.flatMap((r) => r.segs.map((sg) => sg.text.length)).sort((a, b) => a - b);
+      const medSegLen = segLens[Math.floor(segLens.length / 2)] || 0;
+      const pitches = bandRows.slice(1).map((r, ix) => r.line.baselineY - bandRows[ix].line.baselineY);
+      const meanPitch = pitches.reduce((a, b) => a + b, 0) / Math.max(1, pitches.length);
+      const pitchSpread = pitches.length ? Math.max(...pitches) - Math.min(...pitches) : 0;
+      const proseWords = bandRows.every((r) => r.segs.every((sg) => /\s/.test(sg.text.trim())));
+      if (bandRows.length >= 3 && medSegLen >= 30 && proseWords && pitchSpread <= Math.max(1.2, meanPitch * 0.1)) {
+        i++;
+        continue;
+      }
+
       const colXs = clusterCoords(bandRows.flatMap((r) => r.segs.map((s) => s.x0)), 14);
       if (colXs.length >= 2 && colXs.length <= 10) {
         const nC = colXs.length;

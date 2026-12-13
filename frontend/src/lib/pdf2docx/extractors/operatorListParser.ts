@@ -212,16 +212,33 @@ export function parseOperatorList(
         const minY = Math.min(...pts.map((p) => p.y)), maxY = Math.max(...pts.map((p) => p.y));
         const bw = maxX - minX, bh = maxY - minY;
         if (bw >= 4 && bw <= 15 && bh >= 4 && bh <= 15) {
-          const d0 = Math.abs(pathLines[0].x1 - pathLines[0].x0) > 0.5 && Math.abs(pathLines[0].y1 - pathLines[0].y0) > 0.5;
-          const d1 = Math.abs(pathLines[1].x1 - pathLines[1].x0) > 0.5 && Math.abs(pathLines[1].y1 - pathLines[1].y0) > 0.5;
-          if (d0 && d1) {
+          const q = pts;
+          const near = (u: { x: number; y: number }, v: { x: number; y: number }) => Math.hypot(u.x - v.x, u.y - v.y) <= 0.9;
+          const segA = [q[0], q[1]], segB = [q[2], q[3]];
+          const diag = (sg: typeof segA) => Math.abs(sg[1].x - sg[0].x) > 0.8 && Math.abs(sg[1].y - sg[0].y) > 0.8;
+          if (diag(segA) && diag(segB)) {
             const col = stroke || '000000';
-            const r = parseInt(col.slice(0, 2), 16), g = parseInt(col.slice(2, 4), 16), b = parseInt(col.slice(4, 6), 16);
-            const isCross =
-              Math.abs(pts[0].x - pts[2].x) <= bw * 0.4 && Math.abs(pts[1].x - pts[3].x) <= bw * 0.4 &&
-              Math.abs(pts[0].y - pts[3].y) <= bh * 0.4;
-            const char: '✓' | '✗' = r > g + 25 && r > b + 25 ? '✗' : isCross ? '✗' : '✓';
-            smallGlyphs.push({ x: minX, y: minY, w: bw, h: bh, char, color: col });
+            // Orient both strokes left->right
+            const L = (sg: typeof segA) => (sg[0].x <= sg[1].x ? sg : [sg[1], sg[0]]);
+            const A = L(segA), B = L(segB);
+            const connected = near(segA[1], segB[0]) || near(segA[0], segB[0]) || near(segA[1], segB[1]) || near(segA[0], segB[1]);
+            let char: '\u2713' | '\u2717' | null = null;
+            if (connected) {
+              // Check mark: short arm down-right, long arm up-right; vertex is the lowest point (largest y, top-left origin)
+              const [first, second] = A[0].x <= B[0].x ? [A, B] : [B, A];
+              const vertex = first[1];
+              const lowest = Math.max(first[0].y, first[1].y, second[0].y, second[1].y);
+              const lenF = Math.hypot(first[1].x - first[0].x, first[1].y - first[0].y);
+              const lenS = Math.hypot(second[1].x - second[0].x, second[1].y - second[0].y);
+              if (first[1].y >= first[0].y && second[1].y <= second[0].y && Math.abs(vertex.y - lowest) <= 0.9 && lenS > lenF * 1.15) char = '\u2713';
+            } else {
+              // Cross: the two strokes intersect and have opposite slopes
+              const slope = (sg: typeof segA) => (sg[1].y - sg[0].y) / (sg[1].x - sg[0].x);
+              const ccw = (a1: any, b1: any, c1: any) => (c1.y - a1.y) * (b1.x - a1.x) > (b1.y - a1.y) * (c1.x - a1.x);
+              const cross = ccw(A[0], B[0], B[1]) !== ccw(A[1], B[0], B[1]) && ccw(A[0], A[1], B[0]) !== ccw(A[0], A[1], B[1]);
+              if (cross && slope(A) * slope(B) < 0) char = '\u2717';
+            }
+            if (char) smallGlyphs.push({ x: minX, y: minY, w: bw, h: bh, char, color: col });
           }
         }
       }

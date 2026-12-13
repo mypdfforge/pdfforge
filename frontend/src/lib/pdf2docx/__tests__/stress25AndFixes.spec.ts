@@ -42,14 +42,13 @@ describe('Fixes 1-7 surgical regression suite', () => {
     ]);
     const codeBox: VectorRect = { x: 50, y: 90, w: 480, h: 50, fill: 'F4F5F7', stroke: 'D0D4DA', lineWidth: 1, alpha: 1 };
     const blocks = buildParagraphBlocks(codeLines, 595, 11, [], [codeBox]);
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0].type).toBe('table');
-    if (blocks[0].type === 'table') {
-      const cellParas = blocks[0].rows[0].cells[0].blocks;
-      expect(cellParas).toHaveLength(2);
-      if (cellParas[1].type === 'paragraph') {
-        expect(cellParas[1].text.startsWith('    return')).toBe(true);
-      }
+    // Code box -> native shaded/bordered paragraphs (NOT a <w:tbl>), one paragraph per line, indent preserved
+    expect(blocks.every((b) => b.type === 'paragraph')).toBe(true);
+    expect(blocks).toHaveLength(2);
+    if (blocks[0].type === 'paragraph' && blocks[1].type === 'paragraph') {
+      expect(blocks[0].box?.fill).toBe('F4F5F7');
+      expect(blocks[0].isCode).toBe(true);
+      expect(blocks[1].text.startsWith('    return')).toBe(true);
     }
 
     const citeLines = assembleWordLines([
@@ -75,16 +74,16 @@ describe('Fixes 1-7 surgical regression suite', () => {
     }
   });
 
-  it('Fix 5: wraps callout box with shaded fill and left accent bar into a 1x1 TableBlock', () => {
+  it('Fix 5: wraps callout box with shaded fill and left accent bar into a native paragraph box (pBdr+shd, no table)', () => {
     const box: VectorRect = { x: 50, y: 100, w: 480, h: 40, fill: 'EFF6FF', stroke: null, lineWidth: 1, alpha: 1 };
     const accent: VectorRect = { x: 50, y: 100, w: 4, h: 40, fill: '3B82F6', stroke: null, lineWidth: 1, alpha: 1 };
     const lines = assembleWordLines([span('[NOTE] Standard operations monitored.', 62, 112, 300)]);
     const blocks = buildParagraphBlocks(lines, 595, 11, [], [box, accent]);
     expect(blocks).toHaveLength(1);
-    expect(blocks[0].type).toBe('table');
-    if (blocks[0].type === 'table') {
-      expect(blocks[0].rows[0].cells[0].fill).toBe('EFF6FF');
-      expect(blocks[0].rows[0].cells[0].borders?.left?.color).toBe('3B82F6');
+    expect(blocks[0].type).toBe('paragraph');
+    if (blocks[0].type === 'paragraph') {
+      expect(blocks[0].box?.fill).toBe('EFF6FF');
+      expect(blocks[0].box?.leftColor).toBe('3B82F6');
     }
   });
 
@@ -115,8 +114,8 @@ describe('Fixes 1-7 surgical regression suite', () => {
       { ...span('return 42', 72, 255, 80), fontName: 'Courier' },
     ]);
     const codeBlocks = buildParagraphBlocks(codeLines, 595, 11, [], [codeBox1, codeBox2]);
-    expect(codeBlocks).toHaveLength(1);
-    expect(codeBlocks[0].type).toBe('table');
+    expect(codeBlocks.filter((b) => b.type === 'paragraph' && !b.isSpacer)).toHaveLength(2);
+    expect(codeBlocks.some((b) => b.type === 'table')).toBe(false);
 
     const narrowCellLines = assembleWordLines([
       span('Cost of Goods Sold', 10, 100, 110),
@@ -178,7 +177,7 @@ describe('Fixes 1-7 surgical regression suite', () => {
     expect(v.documentXml).toContain('<w:rtl/>');
 
     // Fix 7: explicit page breaks between pages
-    expect(v.documentXml).toContain('<w:br w:type="page"/>');
+    expect(v.documentXml).toMatch(/<w:pageBreakBefore\/>|<w:br w:type="page"\/>/);
 
     // Text colors extracted (white on dark headers + distinct multi-colored runs in Section 09)
     expect(v.documentXml).toContain('<w:color w:val="FFFFFF"/>');
@@ -199,17 +198,139 @@ describe('Fixes 1-7 surgical regression suite', () => {
     expect(sec03Start).toBeGreaterThan(sec02Start);
     expect(v.documentXml.slice(sec02Start, sec03Start)).not.toContain('<w:tblHeader/>');
 
-    // Section 13 has exactly 1 code-box <w:tbl>
+    // Section 13 has 0 <w:tbl> elements (native shaded/bordered paragraphs, not a table)
     const sec13Start = v.documentXml.indexOf('Section 13:');
     const sec14Start = v.documentXml.indexOf('Section 14:');
     expect(sec13Start).toBeGreaterThan(-1);
     expect(sec14Start).toBeGreaterThan(sec13Start);
     const sec13Tables = v.documentXml.slice(sec13Start, sec14Start).match(/<w:tbl>/g) || [];
-    expect(sec13Tables).toHaveLength(1);
+    expect(sec13Tables).toHaveLength(0);
 
     // Section 16 has NO falsely centered wrap orphans
     const sec16Start = v.documentXml.indexOf('Section 16:');
     const sec17Start = v.documentXml.indexOf('Section 17:');
     expect(v.documentXml.slice(sec16Start, sec17Start)).not.toContain('<w:jc w:val="center"/>');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// 12-bug audit regression suite (universal geometry rules - no test strings are special-cased in the engine)
+// ---------------------------------------------------------------------------------------------------------------
+import { normalizeWordFontName, computeFontCondensation, estimateWordWidthPt } from '../layout/fontMetrics';
+
+const PDF25 = fs.existsSync('/mnt/user-data/uploads/test_complex_25pages.pdf')
+  ? '/mnt/user-data/uploads/test_complex_25pages.pdf'
+  : 'C:/Users/nikhi/.gemini/antigravity/brain/40bfe69f-cdc9-46d0-96ef-3d1507417e28/.user_uploaded/media_1796916563201_34dc8069.pdf';
+const REAL = fs.existsSync(PDF25);
+
+describe('12-bug audit: unit rules', () => {
+  it('fonts: generic/embedded names map to a real Word font by family class', () => {
+    expect(normalizeWordFontName('CustomFont-Regular', 'sans')).toBe('Arial');
+    expect(normalizeWordFontName('g_d0_f1', 'serif')).toBe('Times New Roman');
+    expect(normalizeWordFontName('Whatever', 'mono')).toBe('Courier New');
+    expect(normalizeWordFontName('ABCDEF+Calibri-Bold')).toBe('Calibri');
+  });
+
+  it('condensation: a line that already fits (Arial metrics) is never squeezed', () => {
+    const w = estimateWordWidthPt('Standard Regular Body Font', 'Arial', 11);
+    expect(computeFontCondensation('Standard Regular Body Font', 'Arial', 11, w)).toEqual({ spacingTwips: 0, scalePct: 100 });
+  });
+
+  it('3.1: subscript shifted < 2pt is tagged, and no space is injected before a script glyph', () => {
+    const lines = assembleWordLines([
+      span('H', 54, 100, 8),
+      { ...span('2', 62, 101.6, 4, 'Helvetica', 7), baselineY: 100 + 11 * 0.85 + 1.6 },
+      span('SO', 66, 100, 14),
+    ]);
+    expect(lines[0].text).toBe('H2SO');
+    expect(lines[0].spans.some((s) => s.subScript)).toBe(true);
+  });
+
+  it('5.2: combining mark gets no space before it (Arabic tanwin)', () => {
+    const lines = assembleWordLines([span('\u0645\u0631\u062D\u0628\u0627', 100, 100, 30), span('\u064B', 98, 100, 4)]);
+    expect(/\s\u064B/.test(lines[0].text)).toBe(false);
+  });
+
+  it('4.1: list levels are consecutive ranks of marker X, not x/14 jumps', () => {
+    const xs = [54, 74, 94, 114];
+    const lines = assembleWordLines(xs.map((x, i) => span('\u2022', x, 100 + i * 20, 6)).flatMap((m, i) => [m, span('Item ' + i, xs[i] + 10, 100 + i * 20, 60)]));
+    const blocks = buildParagraphBlocks(lines, 595, 11, [], []);
+    const lv = blocks.map((b) => (b.type === 'paragraph' ? b.list?.level : -1));
+    expect(lv).toEqual([0, 1, 2, 3]);
+  });
+
+  it('1.2: two borderless columns of flowing prose are NOT a table', () => {
+    const sp: TextSpan[] = [];
+    for (let r = 0; r < 4; r++) {
+      sp.push(span('Paragraph text must wrap cleanly across lines', 54, 100 + r * 13, 220));
+      sp.push(span('Margin bounds must be strictly respected here', 300, 100 + r * 13, 220));
+    }
+    expect(reconstructTables(sp, [], [], 11).tables).toHaveLength(0);
+  });
+});
+
+describe.skipIf(!REAL)('12-bug audit: real 25-page stress PDF', () => {
+  let doc = '';
+  let header = '';
+  let footer = '';
+  it('converts', async () => {
+    const res = await convertPdfToDocxCore(new Uint8Array(fs.readFileSync(PDF25)));
+    const v = validateDocxArchive(res.docxBytes);
+    doc = v.documentXml; header = v.headerXml || ''; footer = v.footerXml || '';
+    expect(doc.length).toBeGreaterThan(1000);
+  });
+  it('1.1: running header/footer live in header/footer parts, centered footer has no indent, not in body', () => {
+    expect(header).toContain('Confidential');
+    expect(footer).toContain('Multi-Page Stress');
+    expect(footer).not.toMatch(/<w:ind /);
+    expect(doc).not.toContain('Confidential &amp; Automated');
+  });
+  it('1.3 / 2.2: code and callouts are paragraph boxes, not tables', () => {
+    expect(doc).toContain('<w:pBdr>');
+    for (const key of ['[NOTE]', '[CRITICAL]', 'def render_document_pipeline']) {
+      const i = doc.indexOf(key);
+      expect(i).toBeGreaterThan(-1);
+      const para = doc.slice(doc.lastIndexOf('<w:p>', i), i);
+      expect(para).toContain('<w:pBdr>');
+      expect(para).toContain('<w:shd');
+    }
+  });
+  it('2.1: merged header spans 4 columns exactly once', () => {
+    expect(doc).toContain('<w:gridSpan w:val="4"/>');
+    expect(doc.split('ENTERPRISE MULTI-TIER CLUSTER').length - 1).toBe(1);
+  });
+  it('3.1: sub/superscripts carry vertAlign, runs are not shrunk twice', () => {
+    expect(doc).toContain('<w:vertAlign w:val="subscript"/>');
+    expect(doc).toContain('<w:vertAlign w:val="superscript"/>');
+  });
+  it('3.2: wrapped display title is a single paragraph', () => {
+    const plain = doc.replace(/<[^>]+>/g, '');
+    expect(plain).toContain('ENTERPRISE DOCUMENT STRESS SPECIFICATION');
+    expect(plain).not.toContain('STRESSSPECIFICATION');
+  });
+  it('4.1/4.2: bullet lists use bullet numbering only; levels are consecutive', () => {
+    const levels = [...doc.slice(doc.indexOf('Global Infrastructure') - 400).matchAll(/<w:ilvl w:val="(\d)"/g)].map((m) => +m[1]).slice(0, 10);
+    expect(levels).toEqual([0, 1, 2, 3, 4, 5, 6, 1, 2, 3]);
+  });
+  it('5.1: ✗ and ✓ are classified by stroke geometry (3 "No" cells are crosses)', () => {
+    const sec = doc.slice(doc.indexOf('Section 18'), doc.indexOf('Section 19'));
+    expect((sec.match(/>\u2717</g) || []).length).toBe(4);
+    expect((sec.match(/>\u2713</g) || []).length).toBe(5);
+  });
+  it('5.2: compact [ ] / ( ) markers and underscore runs stay intact', () => {
+    expect(doc).toContain('[ ] Did the PDF');
+    expect(doc).toMatch(/_{20,}/);
+  });
+  it('6.1: RTL cells are bidi with rtl runs; no Presentation Forms; no space before tanwin', () => {
+    expect(doc).toContain('<w:bidi/>');
+    expect(/[\uFE70-\uFEFF]/.test(doc)).toBe(false);
+    expect(/\s\u064B/.test(doc)).toBe(false);
+  });
+  it('page margins are inferred (0.75in), not hard-coded 0.5in', () => {
+    expect(doc).toMatch(/<w:pgMar w:top="\d+" w:right="1080" w:bottom="\d+" w:left="1080"/);
+  });
+  it('no empty page-break paragraphs; pagination uses pageBreakBefore', () => {
+    expect(doc).not.toContain('<w:r><w:br w:type="page"/></w:r>');
+    expect(doc).toContain('<w:pageBreakBefore/>');
   });
 });

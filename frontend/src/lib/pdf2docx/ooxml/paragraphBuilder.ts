@@ -1,5 +1,5 @@
 import type { ImageBlock, ParagraphBlock, TextSpan } from '../types';
-import { computeFontCondensation, normalizeWordFontName } from '../layout/fontMetrics';
+import { condensationForLines, estimateWordWidthPt, normalizeWordFontName } from '../layout/fontMetrics';
 import { escapeXml, normHex, ptToEmu, ptToTwips } from './xmlUtils';
 
 export interface CompileCtx {
@@ -8,66 +8,100 @@ export interface CompileCtx {
   addImage: (data: Uint8Array, ext: 'png' | 'jpg') => { rId: string; docPrId: number };
   fontCondensation: boolean;
   mode: 'flow' | 'exact';
+  /** Absolute x (page points) of the left / right edge of Word's text area (inferred margins). */
+  pageLeftPt?: number;
+  pageRightPt?: number;
+  /** Builds a <w:sectPr> for the current page geometry (used for native multi-column sections). */
+  makeSectPr?: (opts: { cols?: { num: number; gapPt: number } }) => string;
 }
+
+const RTL_CHAR_RE = /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 
 function renderRunXml(
   sp: TextSpan,
   cond: { spacingTwips: number; scalePct: number },
-  isLink = false
+  baseSizePt: number,
+  isLink = false,
+  forceMono = false
 ): string {
-  const font = normalizeWordFontName(sp.fontName);
-  const sz = Math.max(8, Math.round((sp.fontSize || 11) * 2));
+  const font = forceMono ? 'Courier New' : normalizeWordFontName(sp.fontName, sp.fontClass);
+  const isScript = !!(sp.superScript || sp.subScript);
+  // Word shrinks super/subscript automatically; keep the base size so the glyph is not shrunk twice.
+  const sizePt = isScript ? baseSizePt : sp.fontSize || 11;
+  const sz = Math.max(8, Math.round(sizePt * 2));
   const color = isLink ? '0563C1' : normHex(sp.color, '000000');
+  const hasRtl = sp.isRtl || RTL_CHAR_RE.test(sp.text);
 
-  const hasRtl = sp.isRtl || /[\u0590-\u05FF\u0600-\u06FF]/.test(sp.text);
+  // Child order follows CT_RPr in ECMA-376 so strict consumers never reject the file.
   const rPr: string[] = [
     `<w:rFonts w:ascii="${escapeXml(font)}" w:hAnsi="${escapeXml(font)}" w:cs="${escapeXml(font)}"/>`,
-    sp.bold ? '<w:b/>' : '',
-    sp.italic ? '<w:i/>' : '',
-    sp.underline || isLink ? '<w:u w:val="single"/>' : '',
+    sp.bold ? '<w:b/><w:bCs/>' : '',
+    sp.italic ? '<w:i/><w:iCs/>' : '',
     sp.strike ? '<w:strike/>' : '',
-    sp.superScript ? '<w:vertAlign w:val="superscript"/>' : '',
-    sp.subScript ? '<w:vertAlign w:val="subscript"/>' : '',
-    hasRtl ? '<w:rtl/>' : '',
     `<w:color w:val="${color}"/>`,
-    `<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>`,
     cond.spacingTwips < 0 ? `<w:spacing w:val="${cond.spacingTwips}"/>` : '',
     cond.scalePct < 100 ? `<w:w w:val="${cond.scalePct}"/>` : '',
+    `<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>`,
+    sp.underline || isLink ? '<w:u w:val="single"/>' : '',
+    sp.superScript ? '<w:vertAlign w:val="superscript"/>' : sp.subScript ? '<w:vertAlign w:val="subscript"/>' : '',
+    hasRtl ? '<w:rtl/>' : '',
   ].filter(Boolean);
 
   return `<w:r><w:rPr>${rPr.join('')}</w:rPr><w:t xml:space="preserve">${escapeXml(sp.text)}</w:t></w:r>`;
 }
 
 export function renderParagraphXml(p: ParagraphBlock, ctx: CompileCtx): string {
-  const pPr: string[] = [];
-  if (p.headingLevel) pPr.push(`<w:pStyle w:val="Heading${p.headingLevel}"/>`);
-
-  if (p.list) {
-    const numId = ctx.numIdByRef.get(p.list.reference);
-    if (numId) {
-      pPr.push(`<w:numPr><w:ilvl w:val="${p.list.level}"/><w:numId w:val="${numId}"/></w:numPr>`);
-    }
+  if (p.isSpacer) {
+    const tw = Math.max(20, ptToTwips(p.h || p.spaceBeforePt || 4));
+    return `<w:p><w:pPr>${p.pageBreakBefore ? '<w:pageBreakBefore/>' : ''}<w:spacing w:before="0" w:after="0" w:line="${tw}" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr></w:p>`;
   }
 
-  if (p.border || p.bottomBorder) {
-    const b = p.border;
-    const bot = p.bottomBorder;
+  const pRtl = p.isRtl || RTL_CHAR_RE.test(p.text);
+  const pPr: string[] = [];
+  if (p.headingLevel) pPr.push(`<w:pStyle w:val="Heading${p.headingLevel}"/>`);
+  if (p.pageBreakBefore) pPr.push('<w:pageBreakBefore/>');
+
+  if (ctx.mode === 'exact') {
     pPr.push(
-      `<w:pBdr>${
-        b ? `<w:top w:val="single" w:sz="${b.sz}" w:space="4" w:color="${normHex(b.color)}"/><w:left w:val="single" w:sz="${b.sz}" w:space="4" w:color="${normHex(b.color)}"/><w:right w:val="single" w:sz="${b.sz}" w:space="4" w:color="${normHex(b.color)}"/>` : ''
-      }${
-        bot
-          ? `<w:bottom w:val="single" w:sz="${bot.sz}" w:space="4" w:color="${normHex(bot.color)}"/>`
-          : b
-          ? `<w:bottom w:val="single" w:sz="${b.sz}" w:space="4" w:color="${normHex(b.color)}"/>`
-          : ''
-      }</w:pBdr>`
+      `<w:framePr w:w="${ptToTwips(p.w, 20)}" w:h="${ptToTwips(p.h, 20)}" w:hAnchor="page" w:vAnchor="page" w:x="${ptToTwips(p.x)}" w:y="${ptToTwips(p.y)}" w:wrap="none"/>`
     );
   }
 
-  if (p.shading) {
-    pPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${normHex(p.shading, 'FFFFFF')}"/>`);
+  if (p.list) {
+    const numId = ctx.numIdByRef.get(p.list.reference);
+    if (numId) pPr.push(`<w:numPr><w:ilvl w:val="${Math.min(8, Math.max(0, p.list.level))}"/><w:numId w:val="${numId}"/></w:numPr>`);
   }
+
+  let boxLeftTw = 0;
+  let boxRightTw = 0;
+  if (p.box) {
+    const bx = p.box;
+    const pad = Math.min(31, Math.max(2, Math.round(bx.padPt)));
+    const edge = bx.stroke ? normHex(bx.stroke, 'A6A6A6') : normHex(bx.fill || 'FFFFFF', 'FFFFFF');
+    const edgeSz = bx.stroke ? Math.max(4, bx.strokeSz) : 4;
+    const side = (tag: string, color: string, sz: number, space: number) =>
+      `<w:${tag} w:val="single" w:sz="${sz}" w:space="${space}" w:color="${color}"/>`;
+    const left = bx.leftColor ? side('left', normHex(bx.leftColor, '3B82F6'), Math.max(12, bx.leftSz || 18), pad) : side('left', edge, edgeSz, pad);
+    pPr.push(`<w:pBdr>${side('top', edge, edgeSz, Math.min(31, pad))}${left}${side('bottom', edge, edgeSz, Math.min(31, pad))}${side('right', edge, edgeSz, pad)}</w:pBdr>`);
+    if (bx.fill) pPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${normHex(bx.fill, 'FFFFFF')}"/>`);
+    const L = ctx.pageLeftPt ?? 0;
+    const R = ctx.pageRightPt ?? L + 504;
+    boxLeftTw = Math.max(0, ptToTwips(bx.x - L + pad + 1));
+    boxRightTw = Math.max(0, ptToTwips(R - (bx.x + bx.w) + pad + 1));
+  } else {
+    if (p.border) {
+      const b = p.border;
+      const c = normHex(b.color);
+      pPr.push(
+        `<w:pBdr><w:top w:val="single" w:sz="${b.sz}" w:space="4" w:color="${c}"/><w:left w:val="single" w:sz="${b.sz}" w:space="4" w:color="${c}"/><w:bottom w:val="single" w:sz="${(p.bottomBorder || b).sz}" w:space="4" w:color="${normHex((p.bottomBorder || b).color)}"/><w:right w:val="single" w:sz="${b.sz}" w:space="4" w:color="${c}"/></w:pBdr>`
+      );
+    } else if (p.bottomBorder) {
+      pPr.push(`<w:pBdr><w:bottom w:val="single" w:sz="${p.bottomBorder.sz}" w:space="4" w:color="${normHex(p.bottomBorder.color)}"/></w:pBdr>`);
+    }
+    if (p.shading) pPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${normHex(p.shading, 'FFFFFF')}"/>`);
+  }
+
+  if (pRtl) pPr.push('<w:bidi/>');
 
   const before = ptToTwips(p.spaceBeforePt ?? 0);
   const after = ptToTwips(p.spaceAfterPt ?? 4);
@@ -77,36 +111,56 @@ export function renderParagraphXml(p: ParagraphBlock, ctx: CompileCtx): string {
       : 264;
   pPr.push(`<w:spacing w:before="${before}" w:after="${after}" w:line="${lineMult}" w:lineRule="auto"/>`);
 
-  const pRtl = p.isRtl || /[\u0590-\u05FF\u0600-\u06FF]/.test(p.text);
-  if (pRtl) pPr.push('<w:bidi/>');
-  if (!p.list && (p.indentLeftPt || p.hangingPt)) {
+  // Indentation: never indent centered / right aligned text (the indent would shift the alignment axis)
+  const alignedAway = p.alignment === 'center' || p.alignment === 'right';
+  if (p.box) {
+    pPr.push(`<w:ind w:left="${boxLeftTw}" w:right="${boxRightTw}"/>`);
+  } else if (!p.list && !alignedAway && (p.indentLeftPt || p.hangingPt)) {
     const leftTw = ptToTwips(p.indentLeftPt ?? 0);
     const hangTw = ptToTwips(p.hangingPt ?? 0);
     pPr.push(`<w:ind w:left="${leftTw}"${hangTw > 0 ? ` w:hanging="${hangTw}"` : ''}/>`);
   }
-  if (p.alignment && p.alignment !== 'left') {
-    pPr.push(`<w:jc w:val="${p.alignment}"/>`);
-  }
 
-  if (ctx.mode === 'exact') {
-    pPr.push(
-      `<w:framePr w:w="${ptToTwips(p.w, 20)}" w:h="${ptToTwips(p.h, 20)}" w:hAnchor="page" w:vAnchor="page" w:x="${ptToTwips(p.x)}" w:y="${ptToTwips(p.y)}" w:wrap="none"/>`
+  // p.alignment is VISUAL. In a bidi paragraph Word's left/right are mirrored, so mirror them back.
+  let jc: string | null = p.alignment && p.alignment !== 'left' ? p.alignment : null;
+  if (pRtl) {
+    if (p.alignment === 'left') jc = 'right';
+    else if (p.alignment === 'right') jc = null;
+  }
+  if (jc) pPr.push(`<w:jc w:val="${jc}"/>`);
+
+  // Font condensation: per SOURCE LINE (never the whole wrapped paragraph against one line's width)
+  const wordFont = normalizeWordFontName(p.fontName, p.spans[0]?.fontClass);
+  let cond = { spacingTwips: 0, scalePct: 100 };
+  let codeFont = false;
+  if (p.isCode) {
+    codeFont = true;
+    const inner = p.box ? Math.max(40, p.box.w - 2 * p.box.padPt - 2) : 0;
+    if (inner > 0) {
+      let worst = 100;
+      for (const l of p.lines) {
+        const est = estimateWordWidthPt(l.text, 'Courier New', l.fontSize || p.fontSize, false) * 1.0;
+        const lead = l.text.length - l.text.trimStart().length;
+        const need = est + lead * 0.6 * (l.fontSize || p.fontSize);
+        if (need > inner) worst = Math.min(worst, Math.floor((inner / need) * 100));
+      }
+      if (worst < 100) cond = { spacingTwips: 0, scalePct: Math.max(75, worst) };
+    }
+  } else if (ctx.fontCondensation && p.lines.length) {
+    cond = condensationForLines(
+      p.lines.map((l) => ({ text: l.text, w: l.w, fontSize: l.fontSize, bold: l.bold })),
+      wordFont
     );
   }
-
-  const cond =
-    ctx.fontCondensation && p.pdfLineWidthPt
-      ? computeFontCondensation(p.text, normalizeWordFontName(p.fontName), p.fontSize, p.pdfLineWidthPt)
-      : { spacingTwips: 0, scalePct: 100 };
 
   const runs: string[] = [];
   for (const sp of p.spans) {
     if (!sp.text) continue;
     if (sp.linkUri) {
       const rId = ctx.addHyperlink(sp.linkUri);
-      runs.push(`<w:hyperlink r:id="${rId}">${renderRunXml(sp, cond, true)}</w:hyperlink>`);
+      runs.push(`<w:hyperlink r:id="${rId}">${renderRunXml(sp, cond, p.fontSize, true, codeFont)}</w:hyperlink>`);
     } else {
-      runs.push(renderRunXml(sp, cond, false));
+      runs.push(renderRunXml(sp, cond, p.fontSize, false, codeFont));
     }
   }
 

@@ -2,6 +2,7 @@ import type {
   DocBlock,
   ListInfo,
   ParagraphBlock,
+  ParagraphBox,
   StructRole,
   TableBlock,
   TextSpan,
@@ -39,9 +40,17 @@ export function assembleWordLines(spans: TextSpan[], structRoles?: Map<number, S
   }
 
   return groups.map((grp) => {
-    grp.sort((a, b) => a.x - b.x);
-    const sizes = grp.map((s) => s.fontSize).sort((a, b) => a - b);
-    const medSize = sizes[Math.floor(sizes.length / 2)] || 11;
+    // Visual order left->right; RTL-dominant lines are re-ordered right->left so the text stays in logical order
+    // (pdf.js already hands each item in logical order - we must not reverse it a second time).
+    const rtlLetters = grp.reduce((n, s) => n + (s.text.match(/[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/g) || []).length, 0);
+    const ltrLetters = grp.reduce((n, s) => n + (s.text.match(/[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/g) || []).length, 0);
+    const rtlLine = rtlLetters > 0 && rtlLetters >= ltrLetters;
+    grp.sort((a, b) => (rtlLine ? (b.x + b.w) - (a.x + a.w) : a.x - b.x));
+    // Dominant size = size covering the most characters (a short bold label must not outvote the prose)
+    const sizeChars = new Map<number, number>();
+    for (const sp of grp) sizeChars.set(sp.fontSize, (sizeChars.get(sp.fontSize) || 0) + sp.text.trim().length);
+    let medSize = 11, bestN = -1;
+    for (const [sz, n] of sizeChars) if (n > bestN || (n === bestN && sz > medSize)) { medSize = sz; bestN = n; }
     const baselines = grp.map((s) => s.baselineY).sort((a, b) => a - b);
     const medBase = baselines[Math.floor(baselines.length / 2)] || grp[0].baselineY;
 
@@ -49,15 +58,23 @@ export function assembleWordLines(spans: TextSpan[], structRoles?: Map<number, S
     let text = '';
     for (let i = 0; i < grp.length; i++) {
       const s = { ...grp[i] };
+      // Script runs: smaller glyphs shifted off the baseline. The shift threshold is relative to the font size
+      // (a subscript is often shifted by < 2pt, which an absolute 2pt cut-off silently dropped).
       if (s.fontSize <= 0.78 * medSize) {
-        if (medBase - s.baselineY >= 2) s.superScript = true;
-        else if (s.baselineY - medBase >= 2) s.subScript = true;
+        const shift = Math.max(0.8, 0.07 * medSize);
+        if (medBase - s.baselineY >= shift) s.superScript = true;
+        else if (s.baselineY - medBase >= shift) s.subScript = true;
       }
       if (i > 0) {
         const prev = grp[i - 1];
-        const gap = s.x - (prev.x + prev.w);
+        const gap = rtlLine ? prev.x - (s.x + s.w) : s.x - (prev.x + prev.w);
         const spaceW = Math.max(2.2, 0.25 * medSize);
-        if (gap > 0.18 * spaceW && !/\s$/.test(text) && !/^\s/.test(s.text)) {
+        const prevScript = !!(spansOut[i - 1]?.superScript || spansOut[i - 1]?.subScript);
+        const scriptJoin = !!(s.superScript || s.subScript || prevScript);
+        // Never put a space before a combining mark (Arabic tanwin, Hindi matra, accents) or inside a base+script pair
+        const startsWithMark = /^\p{M}/u.test(s.text);
+        const threshold = (scriptJoin ? 0.9 : 0.18) * spaceW;
+        if (!startsWithMark && gap > threshold && !/\s$/.test(text) && !/^\s/.test(s.text)) {
           text += ' ';
           s.text = ' ' + s.text;
         }
@@ -66,6 +83,11 @@ export function assembleWordLines(spans: TextSpan[], structRoles?: Map<number, S
       spansOut.push(s);
     }
 
+    for (let i = 1; i < spansOut.length; i++) {
+      if (/^\s*\p{M}/u.test(spansOut[i].text)) spansOut[i].text = spansOut[i].text.replace(/^\s+/, '');
+      else if (/\s$/.test(spansOut[i - 1].text) && /^\p{M}/u.test(spansOut[i].text)) spansOut[i - 1].text = spansOut[i - 1].text.replace(/\s+$/, '');
+    }
+    text = spansOut.map((s) => s.text).join('');
     const x = Math.min(...spansOut.map((s) => s.x));
     const xEnd = Math.max(...spansOut.map((s) => s.x + s.w));
     const y = Math.min(...spansOut.map((s) => s.y));
@@ -95,7 +117,7 @@ export function assembleWordLines(spans: TextSpan[], structRoles?: Map<number, S
 function isMonospaceLine(line: WordLine, inShadedBox = false): boolean {
   if (!line.spans.length) return false;
   const monoChars = line.spans
-    .filter((s) => MONO_FONT_RE.test(s.fontName || ''))
+    .filter((s) => MONO_FONT_RE.test(s.fontName || '') || s.fontClass === 'mono')
     .reduce((acc, s) => acc + s.text.length, 0);
   const totalChars = Math.max(1, line.spans.reduce((acc, s) => acc + s.text.length, 0));
   if (monoChars / totalChars >= 0.6) return true;
@@ -129,7 +151,9 @@ function stripMarkerFromSpans(spans: TextSpan[], marker: string): TextSpan[] {
     if (re.test(s.text)) { s.text = s.text.replace(re, ''); break; }
     break;
   }
-  return out.filter((s) => s.text.length > 0);
+  const kept = out.filter((s) => s.text.length > 0);
+  if (kept.length) kept[0].text = kept[0].text.replace(/^\s+/, '');
+  return kept.filter((s) => s.text.length > 0);
 }
 
 export function computeBodyFontSize(pagesLines: WordLine[][]): number {
@@ -163,11 +187,13 @@ function detectAlignment(
     }
     return 'left';
   }
-  if (leftGap > 6 && rightGap > 6 && Math.abs(leftGap - rightGap) <= 14 && line.w < contentW * 0.96) {
+  // A line that (nearly) fills the text area is never centered - it is just a full-width left-aligned line
+  if (line.w >= contentW * 0.9) return 'left';
+  if (leftGap > 6 && rightGap > 6 && Math.abs(leftGap - rightGap) <= 14 && line.w < contentW * 0.9) {
     return 'center';
   }
   const pageRightGap = pageWidth - line.xEnd;
-  if (line.x > 24 && pageRightGap > 24 && Math.abs(line.x - pageRightGap) <= 10 && line.w < pageWidth * 0.85 && line.w >= 100) {
+  if (line.x > 24 && pageRightGap > 24 && Math.abs(line.x - pageRightGap) <= 6 && line.w < pageWidth * 0.8 && line.w >= 100 && leftGap > 6) {
     return 'center';
   }
   if (rightGap <= 12 && leftGap > contentW * 0.35) return 'right';
@@ -236,7 +262,7 @@ export function paragraphFromLines(
     else if (first.role === 'H4') headingLevel = 4;
     else if (first.fontSize >= bodySize * 1.55) headingLevel = 1;
     else if (first.fontSize >= bodySize * 1.25) headingLevel = 2;
-    else if (first.bold && first.fontSize > bodySize * 1.05 && text.length < 100) headingLevel = 3;
+    else if (first.bold && first.fontSize > bodySize * 1.05 && text.length < 100 && !parseStrictListMarker(text) && !HIER_PREFIX_RE.test(text)) headingLevel = 3;
   }
 
   let list: ListInfo | null = null;
@@ -281,10 +307,16 @@ export function paragraphFromLines(
     }
   }
 
+  const flushRight = (() => {
+    if (lines.length < 3) return false;
+    const body = lines.slice(0, -1);
+    const ends = body.map((l) => l.xEnd);
+    return Math.max(...ends) - Math.min(...ends) <= 1.5 && body.every((l) => l.w >= colW * 0.88);
+  })();
   const align =
-    opts?.isCode
-      ? 'left'
-      : !opts?.inTableCell && colW >= 220 && lines.length >= 2 && lines.slice(0, -1).every((l) => l.w >= colW * 0.88)
+    opts?.isCode || list || headingLevel
+      ? list ? 'left' : headingLevel ? detectAlignment(first, pageWidth, marginLeft, marginRight, opts?.inTableCell) : 'left'
+      : !opts?.inTableCell && colW >= 220 && flushRight
       ? 'both'
       : detectAlignment(first, pageWidth, marginLeft, marginRight, opts?.inTableCell);
 
@@ -429,11 +461,18 @@ export function buildParagraphBlocks(
     const nextBreaks = BREAK_NEXT_RE.test(next.text.trim()) || HIER_PREFIX_RE.test(next.text.trim());
     const prevIsList = !!parseStrictListMarker(prev.text, Math.max(0, prev.x - boxLeft)) || HIER_PREFIX_RE.test(prev.text);
     const prevFillRatio = (prev.xEnd - boxLeft) / boxW;
-    const minFill = curBox ? 0.52 : 0.82;
+    // Inside a table cell the cell width (not the text extent) bounds the wrap, so the fill-ratio test is meaningless:
+    // consecutive lines with normal leading in one cell are one wrapped paragraph.
+    const minFill = inTableCell ? 0 : curBox ? 0.52 : 0.82;
     const hangingReturn = prevIsList && next.x < prev.x - 4;
     const xOk = Math.abs(prev.x - next.x) <= 24 || hangingReturn;
+    // Display titles that wrap (centered / large / bold) are one heading, regardless of how full line 1 is
+    const prevCx = (prev.x + prev.xEnd) / 2, nextCx = (next.x + next.xEnd) / 2;
+    const bigTitle = prev.fontSize >= bodySize * 1.25 && next.fontSize >= bodySize * 1.25 && prev.bold === next.bold;
+    const titleWrap = bigTitle && sameSize && sameBox && dy >= -2 && dy <= prev.fontSize * 0.6 &&
+      (Math.abs(prev.x - next.x) <= 6 || Math.abs(prevCx - nextCx) <= 8) && !curCode && !nextBreaks;
 
-    if (sameBox && sameSize && leadingOk && !nextBreaks && !(prevIsList && !hangingReturn && prevFillRatio < 0.78 && next.x <= prev.x + 2) && (prevFillRatio >= minFill || hangingReturn) && xOk) {
+    if (titleWrap || (sameBox && sameSize && leadingOk && !nextBreaks && !(prevIsList && !hangingReturn && prevFillRatio < 0.78 && next.x <= prev.x + 2) && (prevFillRatio >= minFill || hangingReturn) && xOk)) {
       curGroup.push(next);
     } else {
       rawGroups.push({ lines: curGroup, isCode: false, box: curBox });
@@ -477,9 +516,15 @@ export function buildParagraphBlocks(
 
   if (inTableCell) return paras.map((p) => p.para);
 
-  // Wrap consecutive paragraphs sharing an enclosing shaded/accented container into a 1x1 TableBlock
+  quantizeListLevels(paras.map((p) => p.para));
+
+  // Wrap consecutive paragraphs sharing an enclosing shaded/bordered container into NATIVE Word paragraph boxes
+  // (<w:pBdr> + <w:shd> + <w:ind>) - no <w:tbl>. Adjacent boxes are separated by a spacer paragraph so Word
+  // does not fuse them into one box.
   const out: DocBlock[] = [];
+  const lastLineBottom = (pp: ParagraphBlock) => pp.y + pp.h;
   let k = 0;
+  let prevBoxBottom: number | null = null;
   while (k < paras.length) {
     const { box } = paras[k];
     if (box && (box.fill || box.stroke)) {
@@ -503,44 +548,80 @@ export function buildParagraphBlocks(
       const accent = containers.find(
         (c) => c !== box && c.w >= 2 && c.w <= 8 && c.fill && Math.abs(c.x - box.x) <= 6 && c.y >= box.y - 4
       );
-      const leftColor = accent?.fill || box.stroke || (grouped.some((p) => p.isCode) ? 'D0D4DA' : '3B82F6');
-      const leftSz = accent ? Math.max(12, Math.round(accent.w * 8)) : box.stroke ? Math.max(6, Math.round(box.lineWidth * 8)) : 18;
-      const thinEdge = box.stroke ? { style: 'single' as const, sz: 4, color: box.stroke } : { style: 'none' as const, sz: 0, color: 'auto' };
-
-      const tbl: TableBlock = {
-        type: 'table',
+      const isCodeBox = grouped.some((p) => p.isCode);
+      const boxStyle: ParagraphBox = {
+        fill: box.fill || 'F4F5F7',
+        stroke: box.stroke || (isCodeBox ? 'D0D4DA' : null),
+        strokeSz: box.stroke ? Math.max(4, Math.round(box.lineWidth * 8)) : 4,
+        leftColor: accent ? accent.fill : null,
+        leftSz: accent ? Math.max(12, Math.round(accent.w * 8)) : undefined,
         x: box.x,
-        y: box.y,
         w: box.w,
-        h: box.h,
-        colWidthsPt: [Math.max(100, box.w)],
-        rows: [
-          {
-            cells: [
-              {
-                blocks: grouped,
-                text: grouped.map((p) => p.text).join('\n'),
-                columnSpan: 1,
-                fill: box.fill || 'F4F5F7',
-                vAlign: 'top',
-                borders: {
-                  top: thinEdge,
-                  bottom: thinEdge,
-                  right: thinEdge,
-                  left: { style: 'single', sz: leftSz, color: leftColor },
-                },
-                paddingPt: { top: 6, bottom: 6, left: 10, right: 10 },
-              },
-            ],
-          },
-        ],
+        padPt: 8,
       };
-      out.push(tbl);
+      // Vertical rhythm: gap above the box is OUTSIDE the border; line gaps inside it are shaded
+      const prevBottomOut = k > 0 && paras[k - 1] ? lastLineBottom(paras[k - 1].para) : null;
+      const gapAbove = prevBottomOut != null ? Math.max(0, box.y - prevBottomOut) : 0;
+      if (prevBoxBottom != null && Math.abs(box.y - prevBoxBottom) < 60) {
+        out.push({
+          type: 'paragraph', x: box.x, y: prevBoxBottom, w: 1, h: Math.max(4, box.y - prevBoxBottom), lines: [], text: '', spans: [],
+          alignment: 'left', fontName: 'Arial', fontSize: 1, isSpacer: true,
+        } as ParagraphBlock);
+        grouped[0].spaceBeforePt = 0;
+      } else {
+        grouped[0].spaceBeforePt = Math.min(36, Math.round(gapAbove));
+      }
+      grouped.forEach((gp, gi) => {
+        gp.box = boxStyle;
+        gp.spaceAfterPt = 0;
+        gp.alignment = 'left';
+        gp.indentLeftPt = undefined;
+        gp.hangingPt = undefined;
+        if (gi > 0) {
+          const prevGp = grouped[gi - 1];
+          gp.spaceBeforePt = Math.max(0, Math.min(24, Math.round(gp.y - (prevGp.y + prevGp.h))));
+        }
+      });
+      out.push(...grouped);
+      prevBoxBottom = box.y + box.h;
+      // First paragraph after the box measures its gap from the box bottom, not from the last text line
+      if (m < paras.length && !paras[m].box) {
+        paras[m].para.spaceBeforePt = Math.max(0, Math.min(36, Math.round(paras[m].para.y - (box.y + box.h))));
+      }
       k = m;
     } else {
       out.push(paras[k].para);
+      prevBoxBottom = null;
       k++;
     }
   }
   return out;
+}
+
+/**
+ * Map each list item's marker X position onto consecutive nesting levels (0,1,2,...) per contiguous list run.
+ * Quantizing by rank (instead of dividing by a fixed step) keeps level numbers consecutive for any indent pitch.
+ */
+function quantizeListLevels(paras: ParagraphBlock[]): void {
+  let run: ParagraphBlock[] = [];
+  const flush = () => {
+    if (!run.length) return;
+    const xs: number[] = [];
+    for (const p of run) {
+      const x = p.lines[0].x;
+      if (!xs.some((v) => Math.abs(v - x) <= 5)) xs.push(x);
+    }
+    xs.sort((a, b) => a - b);
+    for (const p of run) {
+      const x = p.lines[0].x;
+      const idx = xs.findIndex((v) => Math.abs(v - x) <= 5);
+      p.list!.level = Math.min(8, Math.max(0, idx));
+    }
+    run = [];
+  };
+  for (const p of paras) {
+    if (p.list) run.push(p);
+    else flush();
+  }
+  flush();
 }

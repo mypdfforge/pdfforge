@@ -8,6 +8,7 @@ import type {
 import { normalizePdfText, normalizeSpans, toTopLeftPoint, toTopLeftRect } from './pageNormalizer';
 import { parseOperatorList } from './operatorListParser';
 import { encodeRgbaToPng } from './pdfiumRasterizer';
+import { estimateWordWidthPt } from '../layout/fontMetrics';
 
 const VALID_ROLES = new Set<StructRole>([
   'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
@@ -127,12 +128,27 @@ export async function extractPageIR(
     const y = rotNorm === 180 ? base.y - h * 0.15 : base.y - h * 0.85;
 
     let fontName = it.fontName || 'Helvetica';
+    let fontClass: 'sans' | 'serif' | 'mono' | undefined;
     try {
       if (page.commonObjs?.has(it.fontName)) {
         const fObj = page.commonObjs.get(it.fontName);
         if (fObj?.name) fontName = fObj.name;
+        if (fObj?.isMonospace || fObj?.fallbackName === 'monospace') fontClass = 'mono';
+        else if (fObj?.isSerifFont || fObj?.fallbackName === 'serif') fontClass = 'serif';
+        else if (fObj?.fallbackName === 'sans-serif') fontClass = 'sans';
       }
     } catch { /* ignore */ }
+    // Monospace is a Latin-text notion: CJK/Indic/Arabic text is never mapped to Courier New
+    if (/[^\u0000-\u024F\u2000-\u206F\u20A0-\u20CF]/.test(text) && fontClass === 'mono') fontClass = 'sans';
+    // Width-uniformity test: fixed-pitch text has ~0.6em advance even for i/l/1 glyphs
+    if (!fontClass || fontClass === 'sans') {
+      const narrow = (text.match(/[il1I.,:;|!']/g) || []).length;
+      // Fixed pitch = ~0.6em for every glyph AND clearly not the proportional (Helvetica-like) width
+      if (narrow >= 3 && text.length >= 8 && w > 0 && Math.abs(w / (text.length * fontSize) - 0.6) < 0.02) {
+        const est = estimateWordWidthPt(text, 'Arial', fontSize, /bold/i.test(it.fontName || ''));
+        if (est > 0 && Math.abs(w - est) / est > 0.12) fontClass = 'mono';
+      }
+    }
     const cleanFont = fontName.replace(/^[A-Z0-9]{6}\+/, '');
     const bold = /bold|black|heavy|semibold|demi/i.test(cleanFont) || /bold/i.test(it.fontName || '');
     const italic = /italic|oblique/i.test(cleanFont) || /italic/i.test(it.fontName || '');
@@ -176,6 +192,7 @@ export async function extractPageIR(
             h,
             baselineY: base.y,
             fontName: cleanFont,
+            fontClass,
             fontSize,
             bold,
             italic,
@@ -224,6 +241,7 @@ export async function extractPageIR(
       h,
       baselineY: base.y,
       fontName: cleanFont,
+      fontClass,
       fontSize,
       bold,
       italic,
