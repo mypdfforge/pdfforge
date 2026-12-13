@@ -13,6 +13,9 @@ quick-xml = "0.31"
 ttf-parser = "0.20"
 pdf-writer = "0.9"
 miniz_oxide = "0.7"
+rustybuzz = "0.13"
+unicode-bidi = "0.3"
+unicode-linebreak = "0.1"
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]

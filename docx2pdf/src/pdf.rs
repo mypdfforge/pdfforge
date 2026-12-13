@@ -34,6 +34,15 @@ fn font_variant_index(bold: bool, italic: bool, fonts: &FontBytesSet, faces: &Fa
     }
 }
 
+fn encode_actual_text(s: &str) -> Vec<u8> {
+    let mut actual = Vec::with_capacity(2 + s.len() * 2);
+    actual.extend_from_slice(&[0xFE, 0xFF]);
+    for u in s.encode_utf16() {
+        actual.extend_from_slice(&u.to_be_bytes());
+    }
+    actual
+}
+
 pub fn write(
     pages: &[LPage],
     page: &Page,
@@ -64,16 +73,30 @@ pub fn write(
     for p in pages {
         for l in &p.lines {
             for s in &l.spans {
-                for c in s.text.chars() {
-                    if !crate::layout::is_symbol(c) {
-                        let (_, gid, font_idx) = faces.find_glyph(c, s.bold, s.italic);
-                        if gid.0 != 0 {
-                            if font_idx == 0 {
+                if let Some(glyphs) = &s.shaped_glyphs {
+                    for g in glyphs {
+                        if g.gid != 0 {
+                            if g.font_idx == 0 {
                                 let idx = font_variant_index(s.bold, s.italic, font_bytes, faces);
-                                used[idx].insert(gid.0, c);
-                            } else if font_idx - 1 < fb_used.len() {
-                                fb_used[font_idx - 1].insert(gid.0, c);
+                                used[idx].entry(g.gid).or_insert(g.cluster_char);
+                            } else if g.font_idx - 1 < fb_used.len() {
+                                fb_used[g.font_idx - 1].entry(g.gid).or_insert(g.cluster_char);
                             }
+                        }
+                    }
+                    continue;
+                }
+                for c in s.text.chars() {
+                    if matches!(c, '\u{FE0E}' | '\u{FE0F}') {
+                        continue;
+                    }
+                    let (_, gid, font_idx) = faces.find_glyph(c, s.bold, s.italic);
+                    if gid.0 != 0 {
+                        if font_idx == 0 {
+                            let idx = font_variant_index(s.bold, s.italic, font_bytes, faces);
+                            used[idx].insert(gid.0, c);
+                        } else if font_idx - 1 < fb_used.len() {
+                            fb_used[font_idx - 1].insert(gid.0, c);
                         }
                     }
                 }
@@ -447,6 +470,14 @@ pub fn write(
                     3 => faces.bold_italic.or(faces.bold).or(faces.italic).unwrap_or(faces.regular),
                     _ => faces.regular,
                 };
+                let has_actual = span.logical_text.is_some();
+                if let Some(logical) = &span.logical_text {
+                    let actual = encode_actual_text(logical);
+                    c.begin_marked_content_with_properties(Name(b"Span"))
+                        .properties()
+                        .pair(Name(b"ActualText"), Str(&actual));
+                }
+
                 let font_tag = metas[idx].tag;
                 let mut cur_font_tag = font_tag.to_vec();
 
@@ -454,8 +485,60 @@ pub fn write(
                 let mut regular_bytes = Vec::new();
                 let mut regular_start_x = cur_x;
 
+                if let Some(glyphs) = &span.shaped_glyphs {
+                    for g in glyphs {
+                        let tag = if g.font_idx == 0 {
+                            font_tag.to_vec()
+                        } else {
+                            format!("FB{}", g.font_idx).into_bytes()
+                        };
+                        if tag != cur_font_tag || g.x_offset.abs() > 0.01 || g.y_offset.abs() > 0.01 {
+                            if !regular_bytes.is_empty() {
+                                c.begin_text()
+                                    .set_font(Name(&cur_font_tag), span.size)
+                                    .next_line(regular_start_x, base_y)
+                                    .show(Str(&regular_bytes))
+                                    .end_text();
+                                regular_bytes.clear();
+                            }
+                            cur_font_tag = tag;
+                            regular_start_x = cur_x;
+                        }
+                        if g.x_offset.abs() > 0.01 || g.y_offset.abs() > 0.01 {
+                            c.begin_text()
+                                .set_font(Name(&cur_font_tag), span.size)
+                                .next_line(cur_x + g.x_offset, base_y + g.y_offset)
+                                .show(Str(&g.gid.to_be_bytes()))
+                                .end_text();
+                            cur_x += g.x_advance;
+                            regular_start_x = cur_x;
+                        } else {
+                            if regular_bytes.is_empty() {
+                                regular_start_x = cur_x;
+                            }
+                            regular_bytes.extend_from_slice(&g.gid.to_be_bytes());
+                            cur_x += g.x_advance;
+                        }
+                    }
+                    if !regular_bytes.is_empty() {
+                        c.begin_text()
+                            .set_font(Name(&cur_font_tag), span.size)
+                            .next_line(regular_start_x, base_y)
+                            .show(Str(&regular_bytes))
+                            .end_text();
+                    }
+                    if has_actual {
+                        c.end_marked_content();
+                    }
+                    continue;
+                }
+
                 for ch in span.text.chars() {
-                    if crate::layout::is_symbol(ch) {
+                    if matches!(ch, '\u{FE0E}' | '\u{FE0F}') {
+                        continue;
+                    }
+                    let (_, gid, font_idx) = faces.find_glyph(ch, span.bold, span.italic);
+                    if gid.0 == 0 && crate::layout::is_symbol(ch) {
                         if !regular_bytes.is_empty() {
                             c.begin_text()
                                 .set_font(Name(&cur_font_tag), span.size)
@@ -464,6 +547,13 @@ pub fn write(
                                 .end_text();
                             regular_bytes.clear();
                         }
+
+                        // Wrap vector symbol in /ActualText so copy/paste & search keep the character
+                        let mut buf = [0u8; 4];
+                        let actual = encode_actual_text(ch.encode_utf8(&mut buf));
+                        c.begin_marked_content_with_properties(Name(b"Span"))
+                            .properties()
+                            .pair(Name(b"ActualText"), Str(&actual));
 
                         let sym_w = span.size * 0.75;
                         c.save_state();
@@ -504,10 +594,10 @@ pub fn write(
                             _ => {}
                         }
                         c.restore_state();
+                        c.end_marked_content();
                         cur_x += sym_w;
                         regular_start_x = cur_x;
                     } else {
-                        let (_, gid, font_idx) = faces.find_glyph(ch, span.bold, span.italic);
                         let tag = if font_idx == 0 {
                             font_tag.to_vec()
                         } else {
@@ -542,6 +632,9 @@ pub fn write(
                         .next_line(regular_start_x, base_y)
                         .show(Str(&regular_bytes))
                         .end_text();
+                }
+                if has_actual {
+                    c.end_marked_content();
                 }
             }
         }

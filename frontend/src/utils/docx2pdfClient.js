@@ -5,6 +5,7 @@
 
 import init, { Converter } from '../vendor/docx2pdf/docx2pdf.js'
 import wasmUrl from '../vendor/docx2pdf/docx2pdf_bg.wasm?url'
+import JSZip from 'jszip'
 
 let wasmInitPromise = null
 let fontsPromise = null
@@ -14,7 +15,7 @@ const FONT_BASE = '/wasm/docx2pdf/fonts/'
 
 const INDIC_RE = /[\u0900-\u0D7F]/
 const CJK_RE = /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]/
-const SYMBOLS_RE = /[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u
+const SYMBOLS_RE = /[\u{1F300}-\u{1F9FF}\u{2190}-\u{27BF}]/u
 
 const fallbackFontsCache = new Map()
 
@@ -143,12 +144,20 @@ export async function convertDocxToPdf(input, { onProgress, signal } = {}) {
   converter.registerFont('italic', cachedFonts.italic)
   converter.registerFont('bold-italic', cachedFonts.boldItalic)
 
-  // Smart on-demand fallback font loading for Indian scripts and CJK
+  // Smart on-demand fallback font loading by scanning decompressed DOCX XML parts
   let textSample = ''
   try {
-    const decoder = new TextDecoder('utf-8', { fatal: false })
-    textSample = decoder.decode(docxBytes)
-  } catch {}
+    const zip = await JSZip.loadAsync(docxBytes)
+    const xmlNames = Object.keys(zip.files).filter(
+      (n) => /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/i.test(n) && !zip.files[n].dir
+    )
+    const parts = await Promise.all(xmlNames.map((n) => zip.files[n].async('string')))
+    textSample = parts.join('\n')
+  } catch {
+    try {
+      textSample = new TextDecoder('utf-8', { fatal: false }).decode(docxBytes)
+    } catch {}
+  }
 
   const hasIndic = INDIC_RE.test(textSample)
   const hasCjk = CJK_RE.test(textSample)

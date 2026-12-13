@@ -872,7 +872,12 @@ pub fn parse(bytes: &[u8]) -> Result<Doc, String> {
                             run.text.push('\n');
                         }
                     }
-                    b"tab" if in_run => run.text.push(' '),
+                    b"tab" if in_run => {
+                        let resolved_para = styles.resolve_para(current_p_style_id.as_deref());
+                        let resolved_run = styles.resolve_run(current_r_style_id.as_deref(), &resolved_para);
+                        let is_mono = current_r_monospace.or(resolved_run.monospace).unwrap_or(false);
+                        run.text.push_str(if is_mono { "    " } else { " " });
+                    }
                     b"drawing" | b"pict" => {
                         in_drawing = true;
                         cur_drawing_rel_id = None;

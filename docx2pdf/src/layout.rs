@@ -2,6 +2,16 @@
 use crate::model::*;
 
 #[derive(Clone, Debug)]
+pub struct ShapedGlyph {
+    pub gid: u16,
+    pub font_idx: usize,
+    pub x_advance: f32,
+    pub x_offset: f32,
+    pub y_offset: f32,
+    pub cluster_char: char,
+}
+
+#[derive(Clone, Debug)]
 pub struct Span {
     pub x: f32,
     pub y_offset: f32,
@@ -14,6 +24,8 @@ pub struct Span {
     pub underline: bool,
     pub strikethrough: bool,
     pub monospace: bool,
+    pub logical_text: Option<String>,
+    pub shaped_glyphs: Option<Vec<ShapedGlyph>>,
 }
 
 pub struct Line {
@@ -76,9 +88,29 @@ pub struct FaceSet<'a> {
     pub italic: Option<&'a ttf_parser::Face<'a>>,
     pub bold_italic: Option<&'a ttf_parser::Face<'a>>,
     pub fallbacks: &'a [ttf_parser::Face<'a>],
+    pub regular_bytes: &'a [u8],
+    pub bold_bytes: Option<&'a [u8]>,
+    pub italic_bytes: Option<&'a [u8]>,
+    pub bold_italic_bytes: Option<&'a [u8]>,
+    pub fallback_bytes: &'a [Vec<u8>],
 }
 
 impl<'a> FaceSet<'a> {
+    pub fn bytes_for_font_idx(&self, font_idx: usize, bold: bool, italic: bool) -> &'a [u8] {
+        if font_idx == 0 {
+            match (bold, italic) {
+                (true, true) => self.bold_italic_bytes.or(self.bold_bytes).or(self.italic_bytes).unwrap_or(self.regular_bytes),
+                (true, false) => self.bold_bytes.unwrap_or(self.regular_bytes),
+                (false, true) => self.italic_bytes.unwrap_or(self.regular_bytes),
+                (false, false) => self.regular_bytes,
+            }
+        } else {
+            self.fallback_bytes
+                .get(font_idx - 1)
+                .map(|v| v.as_slice())
+                .unwrap_or(self.regular_bytes)
+        }
+    }
     pub fn select(&self, bold: bool, italic: bool) -> &ttf_parser::Face<'a> {
         match (bold, italic) {
             (true, true) => self.bold_italic
@@ -119,6 +151,97 @@ pub fn is_hebrew(c: char) -> bool {
 
 pub fn is_rtl_char(c: char) -> bool {
     is_arabic(c) || is_hebrew(c)
+}
+
+pub fn is_indic(c: char) -> bool {
+    matches!(c, '\u{0900}'..='\u{0DFF}')
+}
+
+pub fn is_complex_script(c: char) -> bool {
+    is_arabic(c) || is_indic(c) || is_hebrew(c)
+}
+
+fn shape_span_text(
+    text: &str,
+    faces: &FaceSet,
+    bold: bool,
+    italic: bool,
+    size: f32,
+    is_rtl: bool,
+) -> (Vec<ShapedGlyph>, f32) {
+    let mut glyphs = Vec::new();
+    let mut total_w = 0.0f32;
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    if chars.is_empty() {
+        return (glyphs, 0.0);
+    }
+
+    // Group contiguous chars by resolved font_idx so rustybuzz shapes each script run with its font
+    let mut start = 0;
+    while start < chars.len() {
+        let (_, _, first_idx) = faces.find_glyph(chars[start].1, bold, italic);
+        let mut end = start + 1;
+        while end < chars.len() {
+            let (_, _, idx) = faces.find_glyph(chars[end].1, bold, italic);
+            if idx != first_idx {
+                break;
+            }
+            end += 1;
+        }
+
+        let byte_start = chars[start].0;
+        let byte_end = if end < chars.len() { chars[end].0 } else { text.len() };
+        let slice = &text[byte_start..byte_end];
+        let font_bytes = faces.bytes_for_font_idx(first_idx, bold, italic);
+
+        if let Some(rb_face) = rustybuzz::Face::from_slice(font_bytes, 0) {
+            let upm = rb_face.units_per_em().max(1) as f32;
+            let mut buf = rustybuzz::UnicodeBuffer::new();
+            buf.push_str(slice);
+            if is_rtl {
+                buf.set_direction(rustybuzz::Direction::RightToLeft);
+            }
+            let output = rustybuzz::shape(&rb_face, &[], buf);
+            let infos = output.glyph_infos();
+            let positions = output.glyph_positions();
+            for (info, pos) in infos.iter().zip(positions.iter()) {
+                let cluster_byte = info.cluster as usize;
+                let cluster_char = slice[cluster_byte.min(slice.len())..]
+                    .chars()
+                    .next()
+                    .unwrap_or(' ');
+                let x_adv = (pos.x_advance as f32 / upm) * size;
+                let x_off = (pos.x_offset as f32 / upm) * size;
+                let y_off = (pos.y_offset as f32 / upm) * size;
+                total_w += x_adv;
+                glyphs.push(ShapedGlyph {
+                    gid: info.glyph_id as u16,
+                    font_idx: first_idx,
+                    x_advance: x_adv,
+                    x_offset: x_off,
+                    y_offset: y_off,
+                    cluster_char,
+                });
+            }
+        } else {
+            for &(_, ch) in &chars[start..end] {
+                let (_, gid, fidx) = faces.find_glyph(ch, bold, italic);
+                let adv = char_width(ch, faces, bold, italic, size);
+                total_w += adv;
+                glyphs.push(ShapedGlyph {
+                    gid: gid.0,
+                    font_idx: fidx,
+                    x_advance: adv,
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    cluster_char: ch,
+                });
+            }
+        }
+        start = end;
+    }
+
+    (glyphs, total_w)
 }
 
 fn arabic_forms(c: char) -> Option<[u16; 4]> {
@@ -227,17 +350,18 @@ pub fn shape_arabic(text: &str) -> String {
 }
 
 pub fn char_width(c: char, faces: &FaceSet, bold: bool, italic: bool, size: f32) -> f32 {
-    if is_symbol(c) {
+    if matches!(c, '\u{FE0E}' | '\u{FE0F}') {
+        return 0.0;
+    }
+    let (face, gid, _) = faces.find_glyph(c, bold, italic);
+    if gid.0 != 0 {
+        let upm = face.units_per_em() as f32;
+        let adv = face.glyph_hor_advance(gid).unwrap_or(upm as u16) as f32;
+        (adv / upm) * size
+    } else if is_symbol(c) {
         size * 0.75
     } else {
-        let (face, gid, _) = faces.find_glyph(c, bold, italic);
-        if gid.0 != 0 {
-            let upm = face.units_per_em() as f32;
-            let adv = face.glyph_hor_advance(gid).unwrap_or(upm as u16) as f32;
-            (adv / upm) * size
-        } else {
-            size * 0.55
-        }
+        size * 0.55
     }
 }
 
@@ -265,6 +389,85 @@ struct Token {
     monospace: bool,
 }
 
+/// Split an oversized token at UAX #14 or URL delimiter boundaries before falling back to char-by-char.
+fn push_oversized_token(
+    token: Token,
+    faces: &FaceSet,
+    max_w: f32,
+    lines: &mut Vec<Vec<Token>>,
+    current_line: &mut Vec<Token>,
+    current_line_w: &mut f32,
+) {
+    // Collect candidate break indices (byte offsets) preferring URL delimiters & UAX #14
+    let mut segments: Vec<&str> = Vec::new();
+    let s = token.text.as_str();
+    let mut last = 0usize;
+    let is_url_like = s.contains("://") || s.contains("www.") || (s.contains('/') && s.len() > 20);
+    if is_url_like {
+        for (idx, ch) in s.char_indices() {
+            if matches!(ch, '/' | '?' | '&' | '=' | '#') && idx + ch.len_utf8() > last {
+                let end = idx + ch.len_utf8();
+                segments.push(&s[last..end]);
+                last = end;
+            }
+        }
+        if last < s.len() {
+            segments.push(&s[last..]);
+        }
+    } else {
+        for (brk, _) in unicode_linebreak::linebreaks(s) {
+            if brk > last && brk < s.len() {
+                segments.push(&s[last..brk]);
+                last = brk;
+            }
+        }
+        if last < s.len() {
+            segments.push(&s[last..]);
+        }
+    }
+
+    let mut chunk = String::new();
+    let mut chunk_w = 0.0f32;
+    for seg in segments {
+        let seg_w = token_width(faces, token.bold, token.italic, seg, token.size);
+        if chunk_w + seg_w <= max_w {
+            chunk.push_str(seg);
+            chunk_w += seg_w;
+        } else if !chunk.is_empty() && seg_w <= max_w {
+            lines.push(vec![Token {
+                text: std::mem::take(&mut chunk),
+                width: chunk_w,
+                ..token.clone()
+            }]);
+            chunk = seg.to_string();
+            chunk_w = seg_w;
+        } else {
+            // Segment itself exceeds max_w: fall back to char split
+            for ch in seg.chars() {
+                let cw = char_width(ch, faces, token.bold, token.italic, token.size);
+                if chunk_w + cw > max_w && !chunk.is_empty() {
+                    lines.push(vec![Token {
+                        text: std::mem::take(&mut chunk),
+                        width: chunk_w,
+                        ..token.clone()
+                    }]);
+                    chunk_w = 0.0;
+                }
+                chunk.push(ch);
+                chunk_w += cw;
+            }
+        }
+    }
+    if !chunk.is_empty() {
+        current_line.push(Token {
+            text: chunk,
+            width: chunk_w,
+            ..token
+        });
+        *current_line_w = chunk_w;
+    }
+}
+
 fn break_para_into_lines(
     para: &Para,
     faces: &FaceSet,
@@ -280,11 +483,6 @@ fn break_para_into_lines(
             None => r.text.clone(),
         };
         if text_to_use.is_empty() { continue; }
-        let text_to_use = if text_to_use.chars().any(is_arabic) {
-            shape_arabic(&text_to_use)
-        } else {
-            text_to_use
-        };
         let raw_size = r.size_pt.unwrap_or(11.0);
         let (size, y_offset) = match r.vert_align {
             Some(VertAlign::Superscript) => ((raw_size * 0.65).max(6.0), raw_size * 0.35),
@@ -299,13 +497,8 @@ fn break_para_into_lines(
             if ch == '\n' {
                 if !cur_token.is_empty() {
                     let w = token_width(faces, r.bold, r.italic, &cur_token, size);
-                    let display_text = if cur_token.chars().any(is_rtl_char) {
-                        cur_token.chars().rev().collect()
-                    } else {
-                        cur_token
-                    };
                     tokens.push(Token {
-                        text: display_text,
+                        text: cur_token,
                         bold: r.bold,
                         italic: r.italic,
                         size,
@@ -341,13 +534,8 @@ fn break_para_into_lines(
             let ch_is_space = ch == ' ';
             if !cur_token.is_empty() && ch_is_space != in_space {
                 let w = token_width(faces, r.bold, r.italic, &cur_token, size);
-                let display_text = if cur_token.chars().any(is_rtl_char) {
-                    cur_token.chars().rev().collect()
-                } else {
-                    cur_token
-                };
                 tokens.push(Token {
-                    text: display_text,
+                    text: cur_token,
                     bold: r.bold,
                     italic: r.italic,
                     size,
@@ -367,13 +555,8 @@ fn break_para_into_lines(
         }
         if !cur_token.is_empty() {
             let w = token_width(faces, r.bold, r.italic, &cur_token, size);
-            let display_text = if cur_token.chars().any(is_rtl_char) {
-                cur_token.chars().rev().collect()
-            } else {
-                cur_token
-            };
             tokens.push(Token {
-                text: display_text,
+                text: cur_token,
                 bold: r.bold,
                 italic: r.italic,
                 size,
@@ -396,7 +579,7 @@ fn break_para_into_lines(
     for token in tokens {
         if token.is_newline {
             while let Some(last) = current_line.last() {
-                if last.is_space { current_line.pop(); } else { break; }
+                if last.is_space && !last.monospace { current_line.pop(); } else { break; }
             }
             lines.push(std::mem::take(&mut current_line));
             current_line_w = 0.0;
@@ -404,92 +587,45 @@ fn break_para_into_lines(
         }
 
         if current_line.is_empty() {
-            if token.is_space { continue; }
+            if token.is_space && !token.monospace { continue; }
             if token.width <= max_w || token.text.len() <= 12 {
                 current_line_w = token.width;
                 current_line.push(token);
             } else {
-                let mut chunk = String::new();
-                let mut chunk_w = 0.0;
-                for ch in token.text.chars() {
-                    let cw = char_width(ch, faces, token.bold, token.italic, token.size);
-                    if chunk_w + cw > max_w && !chunk.is_empty() {
-                        lines.push(vec![Token {
-                            text: std::mem::take(&mut chunk),
-                            width: chunk_w,
-                            ..token.clone()
-                        }]);
-                        chunk_w = 0.0;
-                    }
-                    chunk.push(ch);
-                    chunk_w += cw;
-                }
-                if !chunk.is_empty() {
-                    current_line.push(Token {
-                        text: chunk,
-                        width: chunk_w,
-                        ..token
-                    });
-                    current_line_w = chunk_w;
-                }
+                push_oversized_token(token, faces, max_w, &mut lines, &mut current_line, &mut current_line_w);
             }
         } else if current_line_w + token.width <= max_w {
             current_line_w += token.width;
             current_line.push(token);
         } else {
             while let Some(last) = current_line.last() {
-                if last.is_space { current_line.pop(); } else { break; }
+                if last.is_space && !last.monospace { current_line.pop(); } else { break; }
             }
             if !current_line.is_empty() {
                 lines.push(std::mem::take(&mut current_line));
             }
             current_line_w = 0.0;
-            if !token.is_space {
+            if !token.is_space || token.monospace {
                 if token.width <= max_w || token.text.len() <= 12 {
                     current_line_w = token.width;
                     current_line.push(token);
                 } else {
-                    let mut chunk = String::new();
-                    let mut chunk_w = 0.0;
-                    for ch in token.text.chars() {
-                        let cw = char_width(ch, faces, token.bold, token.italic, token.size);
-                        if chunk_w + cw > max_w && !chunk.is_empty() {
-                            lines.push(vec![Token {
-                                text: std::mem::take(&mut chunk),
-                                width: chunk_w,
-                                ..token.clone()
-                            }]);
-                            chunk_w = 0.0;
-                        }
-                        chunk.push(ch);
-                        chunk_w += cw;
-                    }
-                    if !chunk.is_empty() {
-                        current_line.push(Token {
-                            text: chunk,
-                            width: chunk_w,
-                            ..token
-                        });
-                        current_line_w = chunk_w;
-                    }
+                    push_oversized_token(token, faces, max_w, &mut lines, &mut current_line, &mut current_line_w);
                 }
             }
         }
     }
 
     while let Some(last) = current_line.last() {
-        if last.is_space { current_line.pop(); } else { break; }
+        if last.is_space && !last.monospace { current_line.pop(); } else { break; }
     }
     if !current_line.is_empty() {
         lines.push(current_line);
     }
 
     let mut result = Vec::new();
-    for mut line_tokens in lines {
-        let is_rtl_line = line_tokens.iter().any(|t| t.text.chars().any(is_rtl_char));
-        if is_rtl_line {
-            line_tokens.reverse();
-        }
+    for line_tokens in lines {
+        // Merge adjacent same-style tokens in logical order first
         let mut spans: Vec<Span> = Vec::new();
         for t in line_tokens {
             if let Some(last) = spans.last_mut() {
@@ -519,7 +655,81 @@ fn break_para_into_lines(
                 underline: t.underline,
                 strikethrough: t.strikethrough,
                 monospace: t.monospace,
+                logical_text: None,
+                shaped_glyphs: None,
             });
+        }
+
+        // Apply UAX #9 Bidi reordering if the line contains RTL characters,
+        // and rustybuzz shaping for any complex-script spans.
+        let line_has_rtl = spans.iter().any(|s| s.text.chars().any(is_rtl_char));
+        if line_has_rtl {
+            let line_logical: String = spans.iter().map(|s| s.text.as_str()).collect();
+            let bidi = unicode_bidi::BidiInfo::new(&line_logical, None);
+            if let Some(para_info) = bidi.paragraphs.first() {
+                let (levels, runs) = bidi.visual_runs(para_info, 0..line_logical.len());
+                // Map each byte offset in line_logical to its source span index
+                let mut span_bounds: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
+                let mut off = 0usize;
+                for s in &spans {
+                    span_bounds.push((off, off + s.text.len()));
+                    off += s.text.len();
+                }
+
+                let mut visual_spans: Vec<Span> = Vec::new();
+                for run in runs {
+                    let is_rtl_run = levels[run.start].is_rtl();
+                    // Split this visual run across style span boundaries
+                    let mut segs: Vec<(usize, usize, usize)> = Vec::new();
+                    for (si, &(sb, se)) in span_bounds.iter().enumerate() {
+                        let a = run.start.max(sb);
+                        let b = run.end.min(se);
+                        if a < b {
+                            segs.push((si, a, b));
+                        }
+                    }
+                    if is_rtl_run {
+                        segs.reverse();
+                    }
+                    for (si, a, b) in segs {
+                        let src = &spans[si];
+                        let logical_slice = line_logical[a..b].to_string();
+                        let (shaped, sw) = shape_span_text(
+                            &logical_slice,
+                            faces,
+                            src.bold,
+                            src.italic,
+                            src.size,
+                            is_rtl_run,
+                        );
+                        visual_spans.push(Span {
+                            x: 0.0,
+                            y_offset: src.y_offset,
+                            text: logical_slice.clone(),
+                            size: src.size,
+                            bold: src.bold,
+                            italic: src.italic,
+                            width: sw,
+                            color: src.color,
+                            underline: src.underline,
+                            strikethrough: src.strikethrough,
+                            monospace: src.monospace,
+                            logical_text: Some(logical_slice),
+                            shaped_glyphs: Some(shaped),
+                        });
+                    }
+                }
+                spans = visual_spans;
+            }
+        } else {
+            for s in &mut spans {
+                if s.text.chars().any(is_complex_script) {
+                    let (shaped, sw) = shape_span_text(&s.text, faces, s.bold, s.italic, s.size, false);
+                    s.logical_text = Some(s.text.clone());
+                    s.shaped_glyphs = Some(shaped);
+                    s.width = sw;
+                }
+            }
         }
 
         let max_size = spans.iter().map(|s| s.size).fold(11.0f32, f32::max);
@@ -602,6 +812,8 @@ fn layout_single_para(
                     underline: false,
                     strikethrough: false,
                     monospace: false,
+                    logical_text: None,
+                    shaped_glyphs: None,
                 });
             }
         }
@@ -752,7 +964,7 @@ fn layout_table(
         }
 
         let max_cell_h = cell_layouts.iter().map(|cl| cl.height).fold(0.0f32, f32::max);
-        let row_h = row.height_pt.unwrap_or(0.0).max(max_cell_h).max(18.0);
+        let row_h = row.height_pt.unwrap_or(0.0).max(max_cell_h).max(12.0);
 
         if *y + row_h > p.h_pt - p.mb {
             pages.push(LPage::new());
