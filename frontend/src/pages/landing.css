@@ -63,14 +63,12 @@
   font: 900 22px Georgia, serif;
   text-decoration: none;
 }
-.lp-logo b {
-  background: var(--or);
-  color: #fff;
+.lp-logo img {
   width: 30px;
   height: 30px;
-  display: grid;
-  place-items: center;
-  font-size: 18px;
+  border-radius: 7px;
+  display: block;
+  flex-shrink: 0;
 }
 .lp-nav ul {
   display: flex;

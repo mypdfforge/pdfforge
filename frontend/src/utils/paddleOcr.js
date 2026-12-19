@@ -1205,7 +1205,7 @@ export async function buildOcrDocxBlob(pages, title = 'OCR Document') {
   }
 
   const doc = new Document({
-    creator: 'PDF Caliber OCR',
+    creator: 'ChiselPDF OCR',
     title,
     numbering: {
       config: [
@@ -1245,7 +1245,7 @@ export async function buildOcrDocxBlob(pages, title = 'OCR Document') {
 export function buildSidecar(pages, meta = {}) {
   const gates = evaluateQualityGates(pages)
   return {
-    generator: 'PDF Caliber',
+    generator: 'ChiselPDF',
     version: 2,
     ...meta,
     qualityGates: gates,

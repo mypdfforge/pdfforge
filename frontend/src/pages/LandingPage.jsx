@@ -29,7 +29,7 @@ export default function LandingPage({ onNavigate, onSearch, onHistory, dark, onT
             href="#/"
             onClick={e => { e.preventDefault(); window.scrollTo({ top: 0, behavior: 'smooth' }) }}
           >
-            <b>P</b>{APP_NAME}
+            <img src="/favicon.svg" alt="" width={30} height={30} aria-hidden="true" />{APP_NAME}
           </a>
 
           <ul>

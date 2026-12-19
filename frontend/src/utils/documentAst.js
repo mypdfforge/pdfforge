@@ -26,7 +26,7 @@ export function createDocument(metadata = {}) {
     type: NodeType.DOCUMENT,
     title: metadata.title || '',
     author: metadata.author || '',
-    creator: metadata.creator || 'PDF Caliber Universal WASM Engine',
+    creator: metadata.creator || 'ChiselPDF Universal WASM Engine',
     createdAt: new Date().toISOString(),
     pages: [],
   };

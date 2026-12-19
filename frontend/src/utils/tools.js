@@ -4,7 +4,7 @@ import {
   LayoutGrid, PenLine, ScanText, Lock, Unlock, EyeOff, Pencil, Eraser,
 } from 'lucide-react'
 
-export const APP_NAME = 'PDF Caliber'
+export const APP_NAME = 'ChiselPDF'
 
 export const CATEGORIES = [
   { id: 'all',      label: 'All tools' },
