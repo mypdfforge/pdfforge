@@ -43,27 +43,35 @@ export type Placed = { lines: Line[]; rect: Rect; overflowX: boolean }
 /** Place lines of a text box. firstBaseline is the first line's baseline; lines descend by size*lineHeight. */
 export function placeLines(textLines: string[], x: number, firstBaseline: number, boxW: number, s: TextStyle, m: Measurer, alignW = boxW): Placed {
   const pitch = s.size * s.lineHeight
+  const widths = textLines.map((t) => m.width(t, ms(s)))
+  const maxLine = Math.max(0, ...widths)
+  const aw = Math.max(alignW, maxLine)
   const lines: Line[] = []
-  let maxLine = 0, overflowX = false
+  let overflowX = false
   textLines.forEach((t, i) => {
-    const w = m.width(t, ms(s))
-    maxLine = Math.max(maxLine, w)
+    const w = widths[i]
     if (m.width(t.trimEnd(), ms(s)) > boxW + 0.5) overflowX = true   // trailing spaces are invisible: never an overflow
     let lx = x, tw = 0
-    if (s.align === 'center') lx = x + (alignW - w) / 2
-    else if (s.align === 'right') lx = x + alignW - w
-    else if (s.align === 'justify' && i < textLines.length - 1 && t.includes(' ') && w < boxW) tw = (boxW - w) / (t.split(' ').length - 1)
-    lines.push({ text: t, x: lx, baseline: firstBaseline - i * pitch, width: tw ? boxW : w, tw })
+    if (s.align === 'center') lx = x + (aw - w) / 2
+    else if (s.align === 'right') lx = x + aw - w
+    else if (s.align === 'justify' && i < textLines.length - 1 && t.includes(' ') && w < aw) tw = (aw - w) / (t.split(' ').length - 1)
+    lines.push({ text: t, x: lx, baseline: firstBaseline - i * pitch, width: tw ? aw : w, tw })
   })
   const top = firstBaseline + s.size * 0.8, bottom = firstBaseline - (lines.length - 1) * pitch - s.size * 0.22
   const minX = Math.min(...lines.map((l) => l.x))
   return { lines, rect: { x: minX, y: bottom, w: Math.max(maxLine, 0.1), h: top - bottom }, overflowX }
 }
 
+export function alignBoxOf(el: TextElement): { x: number; w: number; useBox: boolean } {
+  const useBox = !!el.box && (el.style.align !== 'left' || el.style.align !== el.originalStyle.align)
+  return useBox ? { x: el.box!.x + (el.x - el.origX), w: Math.max(el.box!.w, el.origBox.w), useBox } : { x: el.x, w: Math.max(el.maxW, el.origBox.w), useBox }
+}
+
 export function layoutElement(el: TextElement, m: Measurer): Placed {
-  const boxW = Math.max(el.maxW, 1)
+  const ab = alignBoxOf(el)
+  const boxW = Math.max(ab.useBox ? Math.max(el.maxW, ab.w) : el.maxW, 1)
   const lines = el.wrap ? wrapText(el.text, boxW, el.style, m) : el.text.split('\n')
-  return placeLines(lines, el.x, el.baseline, boxW, el.style, m, Math.max(boxW, el.origBox.w))
+  return placeLines(lines, ab.x, el.baseline, boxW, el.style, m, ab.w)
 }
 
 export type Issue = { id: string; kind: 'overflow' | 'collision' | 'encoding'; message: string; with?: string[] }

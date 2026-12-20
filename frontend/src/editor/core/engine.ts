@@ -21,12 +21,13 @@ export class PdfEngine {
 
   async open(bytes: Uint8Array): Promise<{ pageCount: number }> {
     this.bytes = bytes
-    try { this.src = await this.L.PDFDocument.load(bytes, { updateMetadata: false }) }
-    catch (e: any) {
+    try {
+      this.src = await this.L.PDFDocument.load(bytes, { updateMetadata: false })
+      return { pageCount: this.src.getPageCount() }
+    } catch (e: any) {
       if (/encrypt/i.test(e?.message ?? '')) throw new EngineError('encrypted', 'This PDF is password-protected. Unlock it first.')
       throw new EngineError('corrupt', 'This file could not be read as a PDF. It may be damaged.')
     }
-    return { pageCount: this.src.getPageCount() }
   }
   close() { this.bytes = null; this.src = null }
 

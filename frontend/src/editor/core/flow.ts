@@ -4,7 +4,7 @@
 // PDF points, bottom-left origin. No engine/Plan changes required to consume this.
 import type { DocState, TextElement, TextStyle, PageModel, Rect, FlowObject, TableModel } from './types.ts'
 import type { Measurer } from './fonts.ts'
-import { layoutElement, placeLines, descenderOf, countFittingLines, wrapForFlow } from './layout.ts'
+import { alignBoxOf, layoutElement, placeLines, descenderOf, countFittingLines, wrapForFlow } from './layout.ts'
 import type { Line } from './layout.ts'
 import { intersects } from './geometry.ts'
 import { isChanged } from './plan.ts'
@@ -134,7 +134,7 @@ export type TableRegion = {
 }
 
 export function findTableRegions(els: TextElement[], page: number): TableRegion[] {
-  const live = els.filter((e) => !e.deleted && e.page === page)
+  const live = els.filter((e) => !e.deleted && !e.pinned && e.page === page)
   const byY: TextElement[][] = []
   for (const e of live) {
     const r = byY.find((row) => Math.abs(row[0].origBaseline - e.origBaseline) < 0.35 * Math.max(e.style.size, row[0].style.size))
@@ -222,7 +222,7 @@ function markFurniture(rows: Row[], pm: PageModel) {
 }
 
 function buildRows(doc: DocState, pm: PageModel, laneOf: Map<string, number>, keyOf: (li: number) => number, tableElMap?: Map<string, TableRegion>): Row[] {
-  const els = doc.order.map((id) => doc.els[id]).filter((e) => e.page === pm.index && (!e.locked || e.created))
+  const els = doc.order.map((id) => doc.els[id]).filter((e) => e.page === pm.index && !e.pinned && (!e.locked || e.created))
   const rows: Row[] = []
   const isTableCell = (id: string) => doc.tables?.some((t) => t.page === pm.index && t.cells.some((c) => c.elIds.includes(id)))
 
@@ -412,7 +412,7 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
   const allTableRegions: TableRegion[] = []
   const tableElMap = new Map<string, TableRegion>()
   for (const pm of doc.pages) {
-    const els = doc.order.map((id) => doc.els[id]).filter((e) => e.page === pm.index)
+    const els = doc.order.map((id) => doc.els[id]).filter((e) => e.page === pm.index && !e.pinned)
     const regions = findTableRegions(els, pm.index)
     allTableRegions.push(...regions)
     for (const tr of regions) {
@@ -420,7 +420,7 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
     }
   }
   for (const pm of doc.pages) {
-    const els = doc.order.map((id) => doc.els[id]).filter((e) => e.page === pm.index)
+    const els = doc.order.map((id) => doc.els[id]).filter((e) => e.page === pm.index && !e.pinned)
     const tIds = tableCellIds(doc, pm.index)
     const { lanes, laneOf } = findFlowLanes(tIds.size ? els.filter((e) => !tIds.has(e.id)) : els, pm)
     assignTableLanes(doc, pm.index, lanes, laneOf)
@@ -515,11 +515,13 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
     const baseline = top - asc + manual
     const rowDy = baseline - a.baseline
 
+    const ab = alignBoxOf(a)
     const fLeft = r.followers.length ? Math.min(...r.followers.map((f) => f.origBox.x)) : Infinity
-    const effW = Math.max(20, Math.min(a.maxW, fLeft - a.x - 4))
+    const gapBound = Math.max(Math.min(a.origBox.w, fLeft - ab.x), fLeft - ab.x - 4)
+    const effW = Math.max(20, Math.min(ab.useBox ? ab.w : a.maxW, gapBound))
     const alignW = Math.max(effW, a.origBox.w)
 
-    const texts = r.deleted ? [] : wrapForFlow(a, effW, s, m)
+    const texts = r.deleted ? [] : wrapForFlow(ab.useBox ? { ...a, maxW: effW } : a, effW, s, m)
     const take = Math.max(0, Math.min(count, texts.length - from))
 
     // FIX 2 — pin an untouched table cell ONLY on its own page and only if it has not
@@ -540,7 +542,7 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
       return { row: r, page, top: r.origTop, bottom: a.origBox.y, baseline: a.origBaseline, texts, lines: [], from: 0, rect: a.origBox }
     }
 
-    const placed = take > 0 ? placeLines(texts.slice(from, from + take), a.x, baseline, effW, s, m, alignW) : null
+    const placed = take > 0 ? placeLines(texts.slice(from, from + take), ab.x, baseline, effW, s, m, alignW) : null
     // Row bottom uses the ORIGINAL descent so unedited rows keep their exact pitch (no per-row drift against borders).
     const origDesc = (a.origBaseline - a.origBox.y) * (s.size / (a.originalStyle.size || s.size))
     const descFix = a.created ? 0 : origDesc - 0.22 * s.size
@@ -560,7 +562,9 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
         const fp = layoutElement({ ...f, style: styleOf(f.style), baseline: fb }, m)
         shifts.set(f.id, { baseline: fb, page, dy: fb - f.origBaseline })
         rects.set(f.id, fp.rect)
-        bottom = Math.min(bottom, fp.rect.y - (f.created ? 0 : (f.origBaseline - f.origBox.y) * (f.style.size / (f.originalStyle.size || f.style.size)) - 0.22 * f.style.size))
+        const fOrigDesc = (f.origBaseline - f.origBox.y) * (f.style.size / (f.originalStyle.size || f.style.size))
+        const fDescFix = f.created ? (f.style.size === a.style.size ? origDesc - 0.22 * f.style.size : 0) : fOrigDesc - 0.22 * f.style.size
+        bottom = Math.min(bottom, fp.rect.y - fDescFix)
       }
     }
     maxPage = Math.max(maxPage, page)
@@ -787,6 +791,20 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
       if (sh) {
         objectShifts.set(o.id, { page: sh.page, dy: sh.dy, dx: 0 })
       }
+    }
+  }
+
+  for (const id of doc.order) {
+    const e = doc.els[id]
+    if (e.pinned && !e.deleted) {
+      const page = Math.min(e.page, srcCount - 1)
+      shifts.set(id, { baseline: e.baseline, page, dy: e.baseline - e.origBaseline })
+      rects.set(id, layoutElement({ ...e, wrap: e.wrap || !!doc.flow?.enabled }, m).rect)
+      continue
+    }
+    if (e.locked && e.cover && !e.deleted && isChanged(e) && !rects.has(id)) {
+      const sh = shifts.get(id)
+      rects.set(id, layoutElement({ ...e, baseline: sh?.baseline ?? e.baseline }, m).rect)
     }
   }
 

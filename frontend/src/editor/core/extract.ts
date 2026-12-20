@@ -1,6 +1,6 @@
 // Builds the document model from pdf.js text items + the content-stream analysis. The canvas is never the source of truth.
 import type { PageAnalysis } from './engine.ts'
-import type { DocState, PageModel, TextElement, TextStyle, Rect, FlowObject, TableModel } from './types.ts'
+import type { DocState, PageModel, TextElement, TextStyle, Rect, Align, FlowObject, TableModel } from './types.ts'
 import { mapFont } from './fonts.ts'
 import { verticalOverlap } from './geometry.ts'
 import { scanObjects } from './objects.ts'
@@ -102,20 +102,65 @@ export async function extractDocument(pdf: any, analyses: (i: number) => Promise
     }
     onProgress?.(i + 1, pdf.numPages)
   }
-  // allowed width = original text-region boundary: up to the next item on the row, else the document's content extent
+  // allowed width + visual alignment box per element (same-row bounds, refined by column gutters & table cells below)
   const docRight = Math.max(0, ...order.map((k) => els[k].origBox.x + els[k].origBox.w))
+  const boxMap = new Map<string, [number, number]>()
   for (const pm of pages) {
     const ids = order.filter((k) => els[k].page === pm.index)
+    if (!ids.length) continue
+    const contentLeft = Math.max(pm.x0 + 18, Math.min(...ids.map((k) => els[k].origBox.x)))
     const contentRight = Math.min(docRight, pm.x0 + pm.width - 18)
     for (const k of ids) {
       const e = els[k]
+      let left = Math.min(contentLeft, e.origBox.x)
       let limit = Math.max(contentRight, e.origBox.x + e.origBox.w)
       for (const o of ids) {
         const q = els[o]
-        if (o === k || q.origBox.x < e.origBox.x + e.origBox.w - 0.5) continue
-        if (verticalOverlap(e.origBox, q.origBox) > 0.4 * Math.min(e.origBox.h, q.origBox.h)) limit = Math.min(limit, q.origBox.x - 4)
+        if (o === k || verticalOverlap(e.origBox, q.origBox) <= 0.4 * Math.min(e.origBox.h, q.origBox.h)) continue
+        if (q.origBox.x + q.origBox.w <= e.origBox.x + 0.5) left = Math.max(left, q.origBox.x + q.origBox.w + 4)
+        else if (q.origBox.x >= e.origBox.x + e.origBox.w - 0.5) limit = Math.min(limit, q.origBox.x - 4)
       }
       e.maxW = Math.max(limit - e.origBox.x, e.origBox.w)
+      boxMap.set(k, [Math.min(left, e.origBox.x), Math.max(limit, e.origBox.x + e.origBox.w)])
+    }
+    // Clamp maxW and container box at column gutters (ignoring wide full-width banners)
+    const spanMin = Math.min(...ids.map((k) => els[k].origBox.x)), spanMax = Math.max(...ids.map((k) => els[k].origBox.x + els[k].origBox.w))
+    const colIds = spanMax > spanMin ? ids.filter((k) => els[k].origBox.w < 0.5 * (spanMax - spanMin)) : []
+    if (colIds.length >= 2) {
+      const W = Math.ceil(pm.width), cov = new Uint16Array(W + 1)
+      let cMin = W, cMax = 0
+      for (const k of colIds) {
+        const a = Math.max(0, Math.floor(els[k].origBox.x - pm.x0)), b = Math.min(W, Math.ceil(els[k].origBox.x + els[k].origBox.w - pm.x0))
+        if (b > a) { cMin = Math.min(cMin, a); cMax = Math.max(cMax, b); for (let x = a; x < b; x++) cov[x]++ }
+      }
+      const cuts: number[] = []
+      let run = 0
+      for (let x = cMin; x <= cMax; x++) {
+        if (cov[x] === 0) run++
+        else { if (run >= 12) cuts.push(pm.x0 + x - run / 2); run = 0 }
+      }
+      if (cuts.length) {
+        const bounds = [pm.x0 + cMin, ...cuts, pm.x0 + cMax]
+        const laneLeft = new Array(bounds.length - 1).fill(Infinity), laneRight = new Array(bounds.length - 1).fill(-Infinity)
+        const laneOf = new Map<string, number>()
+        for (const k of colIds) {
+          const e = els[k]
+          const li = bounds.slice(0, -1).findIndex((b0, i) => e.origBox.x >= b0 - 2 && e.origBox.x + e.origBox.w <= bounds[i + 1] + 2)
+          if (li >= 0) {
+            laneOf.set(k, li)
+            laneLeft[li] = Math.min(laneLeft[li], e.origBox.x)
+            laneRight[li] = Math.max(laneRight[li], e.origBox.x + e.origBox.w)
+          }
+        }
+        for (const [k, li] of laneOf) {
+          const e = els[k], cur = boxMap.get(k)!
+          const rx = li < cuts.length ? cuts[li] - 4 : laneRight[li]
+          const bx0 = Math.min(e.origBox.x, Math.max(cur[0], laneLeft[li]))
+          const bx1 = Math.max(e.origBox.x + e.origBox.w, Math.min(cur[1], rx))
+          boxMap.set(k, [bx0, bx1])
+          e.maxW = Math.max(e.origBox.w, Math.min(e.maxW, bx1 - e.origBox.x))
+        }
+      }
     }
   }
   if (!textRuns) notes.push('No selectable text found. This looks like a scan or image-only PDF; use the OCR tool first.')
@@ -133,8 +178,33 @@ export async function extractDocument(pdf: any, analyses: (i: number) => Promise
       objects.push(...pageObjs)
       const pageEls = order.filter((k) => els[k].page === i).map((k) => els[k])
       const pageTables = detectTables(pageObjs, pageEls, i, toks)
+      for (const t of pageTables) {
+        for (const cell of t.cells) {
+          for (const id of cell.elIds) {
+            const e = els[id]
+            if (!e) continue
+            const bx0 = Math.min(e.origBox.x, cell.rect.x + t.padX)
+            const bx1 = Math.max(e.origBox.x + e.origBox.w, cell.rect.x + cell.rect.w - t.padX)
+            boxMap.set(id, [bx0, bx1])
+            e.maxW = Math.max(e.origBox.w, bx1 - e.origBox.x)
+          }
+        }
+      }
       tables.push(...pageTables)
     }
+  }
+
+  for (const id of order) {
+    const e = els[id], b = boxMap.get(id)
+    if (!b) continue
+    const [bx0, bx1] = b, bw = bx1 - bx0
+    e.box = { x: bx0, w: bw }
+    if (bw <= e.origBox.w + 12) continue
+    const leftGap = e.origBox.x - bx0, rightGap = bx1 - (e.origBox.x + e.origBox.w)
+    let align: Align = 'left'
+    if (leftGap > 8 && rightGap <= Math.max(8, leftGap * 0.25)) align = 'right'
+    else if (leftGap > 8 && rightGap > 8 && Math.abs(leftGap - rightGap) <= Math.max(12, bw * 0.15)) align = 'center'
+    if (align !== 'left') { e.style = { ...e.style, align }; e.originalStyle = { ...e.originalStyle, align } }
   }
 
   return { doc: { ...tempDoc, objects, tables }, notes }

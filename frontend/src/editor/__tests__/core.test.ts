@@ -338,3 +338,225 @@ test('file validation: size limit, PDF signature, empty files', async () => {
   assert.match((checkFile('a.pdf', LIMITS.maxBytes + 1, head) as any).error, /supports up to 50 MB/)
   assert.match((checkFile('a.pdf', 10, new TextEncoder().encode('hello')) as any).error, /does not look like a PDF/)
 })
+
+test('invisible OCR text layer (3 Tr): cover & replace samples bg/fg, removes old 3 Tr op, and draws cover rect on delete', async () => {
+  const { validateExport } = await import('../core/validate.ts')
+  const { isChanged } = await import('../core/plan.ts')
+  const { getPdfjs } = await import('./helpers.ts')
+  const { flowOverlays } = await import('../core/store.ts')
+  const { canCoverLocked, sampleBackground } = await import('../ui-util.js')
+
+  const pdfDoc = await L.PDFDocument.create()
+  const pg = pdfDoc.addPage([400, 400])
+  const f = pdfDoc.embedStandardFont('Helvetica')
+  const key = pg.node.newFontDictionary(f.name, f.ref)
+  const stream = pdfDoc.context.flateStream(new TextEncoder().encode(`BT /${key.decodeText()} 12 Tf 1 0 0 1 50 300 Tm 3 Tr (Scanned OCR line) Tj ET`))
+  pg.node.set(L.PDFName.of('Contents'), pdfDoc.context.register(stream))
+  const srcBytes = await pdfDoc.save()
+
+  const engine = new PdfEngine(L)
+  await engine.open(srcBytes)
+  const pdfjs = await getPdfjs()
+  const pdf = await loadPdfjs(srcBytes)
+  const m = await Measurer.create(L)
+  const { doc } = await extractDocument(pdf, async (i) => engine.analyzePage(i), 'ocr.pdf')
+  const ocrEl = find(doc, 'Scanned OCR line')
+  assert.ok(ocrEl && /Invisible text layer/i.test(ocrEl.locked ?? ''))
+  assert.equal(canCoverLocked(ocrEl.locked), true)
+  assert.equal(canCoverLocked('Rotated or mirrored text cannot be edited.'), false)
+
+  // Mock 200x200 canvas: white outside, pale-yellow pill inside rect with brown ink (simulates tight badge pill)
+  const mockCanvas = {
+    width: 200,
+    height: 200,
+    getContext: () => ({
+      getImageData: (_x: number, _y: number, w: number, h: number) => {
+        const data = new Uint8ClampedArray(w * h * 4)
+        for (let py = 0; py < h; py++) {
+          for (let px = 0; px < w; px++) {
+            const idx = (py * w + px) * 4
+            const ink = w > 1 && h > 1 && (px + py) % 4 === 0
+            data[idx] = ink ? 175 : 255
+            data[idx + 1] = ink ? 95 : 243
+            data[idx + 2] = ink ? 25 : 198
+            data[idx + 3] = 255
+          }
+        }
+        return { data }
+      },
+    }),
+  }
+  const sampled = sampleBackground(mockCanvas, ocrEl.origBox, doc.pages[0], 0.5)
+  assert.equal(sampled.uniform, true)
+  assert.ok(Math.abs(sampled.color[1] - 243 / 255) < 0.01 && Math.abs(sampled.color[2] - 198 / 255) < 0.01, 'samples yellow pill bg')
+  assert.ok(sampled.fg && Math.abs(sampled.fg[0] - 175 / 255) < 0.02 && sampled.fg[2] < 0.15, 'samples brown ink fg')
+
+  const s = new EditorStore(doc, m)
+  assert.equal(flowOverlays(s.doc, s.cascade()).pages[0][0].locked, true)
+  s.coverLocked(ocrEl.id, sampled.color, sampled.fg)
+  assert.equal(isChanged(s.doc.els[ocrEl.id]), false, 'covering without editing leaves element unchanged')
+  assert.equal(flowOverlays(s.doc, s.cascade()).pages[0][0].locked, false, 'covered element unlocked in flow overlays')
+  assert.equal(flowOverlays(s.doc, s.cascade()).pages[0][0].changed, false)
+  s.setText(ocrEl.id, 'Edited OCR line')
+  assert.deepEqual(s.doc.els[ocrEl.id].style.color, sampled.fg)
+
+  const plan = buildPlan(s.doc, m)
+  assert.ok(plan.pages[0].draws.some((d) => d.kind === 'rect'))
+  assert.ok(plan.pages[0].edits.some((e) => e.action === 'remove'), 'removes old 3 Tr op')
+  const { bytes } = await engine.build(plan)
+  const val = await validateExport(pdfjs, bytes, s.doc, plan)
+  assert.ok(val.ok, JSON.stringify(val))
+  const outText = (await pageTexts(bytes))[0]
+  assert.ok(outText.includes('Edited OCR line') && !outText.includes('Scanned OCR line'))
+
+  // Deleting a covered OCR element in cascadePlan still emits cover rect + removes 3 Tr op
+  s.select({ kind: 'el', id: ocrEl.id })
+  s.deleteSelected()
+  const delPlan = buildPlan(s.doc, m)
+  assert.ok(delPlan.pages[0].draws.some((d) => d.kind === 'rect'), 'cover rect preserved when deleted')
+  assert.ok(delPlan.pages[0].edits.some((e) => e.action === 'remove'))
+})
+
+test('detects box + initial left/center/right alignment; center moves right-aligned text left into box center', async () => {
+  const { layoutElement } = await import('../core/layout.ts')
+  const { isChanged } = await import('../core/plan.ts')
+  const pdfDoc = await L.PDFDocument.create()
+  const pg = pdfDoc.addPage([600, 400])
+  const f = pdfDoc.embedStandardFont('Helvetica')
+  const key = pg.node.newFontDictionary(f.name, f.ref)
+  const k = key.decodeText()
+  const stream = pdfDoc.context.flateStream(new TextEncoder().encode(
+    `BT /${k} 14 Tf 1 0 0 1 50 350 Tm (CORPORATE EXECUTIVE KPI & MULTI-YEAR OVERVIEW) Tj ET\n` +
+    `BT /${k} 10 Tf 1 0 0 1 50 310 Tm (FUNCTIONAL DEPARTMENT) Tj ET\n` +
+    `BT /${k} 10 Tf 1 0 0 1 300 310 Tm (BUDGET ALLOCATED) Tj ET\n` +
+    `BT /${k} 10 Tf 1 0 0 1 50 280 Tm (Security & Legal) Tj ET\n` +
+    `BT /${k} 10 Tf 1 0 0 1 370 280 Tm ($1,250) Tj ET\n`
+  ))
+  pg.node.set(L.PDFName.of('Contents'), pdfDoc.context.register(stream))
+  const bytes = await pdfDoc.save()
+  const engine = new PdfEngine(L)
+  await engine.open(bytes)
+  const m = await Measurer.create(L)
+  const { doc } = await extractDocument(await loadPdfjs(bytes), async (i) => engine.analyzePage(i), 'table.pdf')
+
+  const sec = find(doc, 'Security & Legal')
+  const col2 = find(doc, 'BUDGET ALLOCATED')
+  const amt = find(doc, '$1,250')
+  assert.equal(sec.style.align, 'left')
+  assert.equal(amt.style.align, 'right', 'detects right-aligned column item')
+  assert.equal(isChanged(amt), false, 'initial alignment detection does not mark untouched element changed')
+  assert.ok(sec.origBox.x + sec.maxW < col2.origBox.x, 'maxW clamped before next column despite empty cell')
+
+  const s = new EditorStore(doc, m)
+  s.select({ kind: 'el', id: sec.id })
+  s.setStyle({ align: 'center' }, 'Alignment')
+  const centered = layoutElement(s.doc.els[sec.id], m)
+  assert.ok(centered.lines[0].x > sec.origBox.x + 5, 'left-aligned text moves right into column center')
+  assert.ok(centered.lines[0].x + centered.lines[0].width < col2.origBox.x, 'centered text stays inside column 1')
+
+  // Right-aligned item in column 2 moves LEFT when switched to center or left
+  s.select({ kind: 'el', id: amt.id })
+  s.setStyle({ align: 'center' }, 'Alignment')
+  const amtCentered = layoutElement(s.doc.els[amt.id], m)
+  assert.ok(amtCentered.lines[0].x < amt.origBox.x - 10, 'right-aligned text moves LEFT into column 2 center')
+  assert.ok(amtCentered.lines[0].x > col2.origBox.x, 'centered text stays inside column 2')
+  s.setStyle({ align: 'left' }, 'Alignment')
+  const amtLeft = layoutElement(s.doc.els[amt.id], m)
+  assert.ok(Math.abs(amtLeft.lines[0].x - col2.origBox.x) < 2, 'left align moves right-aligned text to column 2 left edge')
+})
+
+test('commitRuns splits a single line into styled runs, shifts trailing piece, and exports cleanly', async () => {
+  const { validateExport } = await import('../core/validate.ts')
+  const { getPdfjs } = await import('./helpers.ts')
+  const { doc, m, engine } = await open('resume.pdf')
+  const el = find(doc, 'BSc Computer Science, State University')
+  const s = new EditorStore(doc, m)
+  const snap = JSON.stringify(s.doc)
+
+  const midStyle = { ...el.style, bold: true, size: 18 }
+  assert.equal(s.commitRuns(el.id, [
+    { text: 'BSc ', style: el.style },
+    { text: 'Computer', style: midStyle },
+    { text: ' Science, State University', style: el.style },
+  ]), true)
+
+  const before = s.doc.els[el.id]
+  const midId = s.doc.order[s.doc.order.indexOf(el.id) + 1]
+  const afterId = s.doc.order[s.doc.order.indexOf(el.id) + 2]
+  const mid = s.doc.els[midId], after = s.doc.els[afterId]
+  assert.equal(before.text, 'BSc')
+  assert.equal(before.style.bold, el.style.bold, 'unselected prefix keeps original weight')
+  assert.equal(mid.text, 'Computer')
+  assert.equal(mid.style.bold, true)
+  assert.equal(mid.style.size, 18)
+  assert.equal(after.text, ' Science, State University')
+  assert.equal(after.style.size, el.style.size, 'unselected suffix keeps original size')
+  assert.ok(after.x >= mid.x + m.width('Computer', mid.style) - 0.5, 'trailing piece shifts right so bigger word does not overlap')
+
+  const plan = buildPlan(s.doc, m)
+  const { bytes } = await engine.build(plan)
+  const val = await validateExport(await getPdfjs(), bytes, s.doc, plan)
+  assert.ok(val.ok, JSON.stringify(val))
+
+  s.undo()
+  assert.equal(JSON.stringify(s.doc), snap, 'one undo restores original single unsplit element')
+
+  // Bolding the last word of a line must not wrap the prefix or shift the line below down
+  const nextLine = s.doc.order.map((id) => s.doc.els[id]).find((e) => e.page === el.page && e.origBaseline < el.origBaseline)
+  assert.ok(nextLine)
+  const splitIdx = el.text.lastIndexOf(' ') + 1
+  s.commitRuns(el.id, [
+    { text: el.text.slice(0, splitIdx), style: el.style },
+    { text: el.text.slice(splitIdx), style: { ...el.style, bold: true } },
+  ])
+  const flowRes = s.cascade()
+  assert.ok((flowRes.rects.get(el.id)?.h ?? Infinity) <= el.origBox.h + 2, 'prefix stays on 1 line')
+  assert.ok(Math.abs(flowRes.shifts.get(nextLine.id)?.dy ?? 0) < 0.01, 'line below does not shift down')
+
+  // Now bold the split prefix via setStyle: trailing bold word shifts right and prefix stays 1 line
+  const lastId = s.doc.order[s.doc.order.indexOf(el.id) + 1]
+  const xLastBefore = s.doc.els[lastId].x
+  s.select({ kind: 'el', id: el.id })
+  s.setStyle({ bold: true }, 'Bold')
+  assert.ok(s.doc.els[lastId].x > xLastBefore + 2, 'trailing split word shifts right when prefix is bolded')
+  const flowRes2 = s.cascade()
+  assert.ok((flowRes2.rects.get(el.id)?.h ?? Infinity) <= el.origBox.h + 2, 'bolded prefix stays on 1 line without wrapping')
+  assert.ok(Math.abs(flowRes2.shifts.get(nextLine.id)?.dy ?? 0) < 0.01, 'line below still does not shift down')
+})
+
+test('addText stays pinned at click point without disrupting tables/pages and deletes cleanly', async () => {
+  const pdfDoc = await L.PDFDocument.create()
+  const pg = pdfDoc.addPage([600, 400])
+  const f = pdfDoc.embedStandardFont('Helvetica')
+  const k = pg.node.newFontDictionary(f.name, f.ref).decodeText()
+  const stream = pdfDoc.context.flateStream(new TextEncoder().encode(
+    `BT /${k} 10 Tf 1 0 0 1 480 370 Tm ($1,250) Tj ET\n` +
+    `BT /${k} 10 Tf 1 0 0 1 50 370 Tm (Header) Tj ET\n` +
+    `BT /${k} 10 Tf 1 0 0 1 50 300 Tm (Row 1) Tj ET\n` +
+    `BT /${k} 10 Tf 1 0 0 1 480 300 Tm ($900) Tj ET\n`
+  ))
+  pg.node.set(L.PDFName.of('Contents'), pdfDoc.context.register(stream))
+  const bytes = await pdfDoc.save()
+  const engine = new PdfEngine(L)
+  await engine.open(bytes)
+  const m = await Measurer.create(L)
+  const { doc } = await extractDocument(await loadPdfjs(bytes), async (i) => engine.analyzePage(i), 'blank.pdf')
+  const s = new EditorStore(doc, m)
+  const baseCount = s.doc.order.length
+  const baseLanes = s.cascade().lanes
+
+  const id = s.addText(0, 120, 40, 'Added note')
+  const added = s.doc.els[id]
+  assert.equal(added.style.align, 'left')
+  assert.equal(added.style.lineHeight, 1.33)
+  assert.equal(added.pinned, true)
+  const res = s.cascade()
+  assert.equal(res.pageCount, 1, 'adding near page bottom does not overflow to page 2')
+  assert.equal(res.shifts.get(id)?.page, 0)
+  assert.ok(Math.abs((res.rects.get(id)?.x ?? 0) - 120) < 0.5, 'stays at clicked x, not pushed right')
+  assert.deepEqual(res.lanes, baseLanes, 'does not disturb existing lanes')
+
+  assert.equal(s.deleteSelected(), true)
+  assert.equal(s.doc.els[id], undefined, 'created element removed cleanly')
+  assert.equal(s.doc.order.length, baseCount, 'existing elements unaffected')
+})

@@ -1,7 +1,7 @@
 // Editor store: immutable document operations + undo/redo history. Framework-agnostic (React subscribes via useSyncExternalStore).
 import type { DocState, TextElement, TextStyle, Block, Role, RGB, Squeeze } from './types.ts'
 import type { Measurer } from './fonts.ts'
-import { elementIssues } from './layout.ts'
+import { elementIssues, layoutElement } from './layout.ts'
 import type { Issue } from './layout.ts'
 import { reconstruct, layoutFlow, flowWarnings } from './reflow.ts'
 import { isChanged } from './plan.ts'
@@ -32,7 +32,7 @@ export class EditorStore {
   lastLabel = ''
 
   constructor(doc: DocState, m: Measurer) {
-    this.doc = doc.flow !== undefined ? doc : { ...doc, flow: { enabled: true, squeeze: null } }
+    this.doc = { ...doc, mode: 'design', blocks: null, flow: { enabled: true, squeeze: doc.flow?.squeeze ?? null } }
     this.m = m
   }
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => this.listeners.delete(fn) }
@@ -118,12 +118,97 @@ export class EditorStore {
     return { ...d, els: { ...d.els, [id]: n } }
   }
   private editable(e: TextElement) { return !e.locked || !!e.cover || e.created }
+  private resizeSplit(d: DocState, id: string, nextText: string, nextStyle: TextStyle, nextWrap: boolean): DocState {
+    const cur = d.els[id]
+    if (!cur || !this.editable(cur)) return d
+    const els = { ...d.els }
+    const oldW = this.m.width(cur.text, cur.style)
+    const newW = this.m.width(nextText, nextStyle)
+    const dx = newW - oldW
+    const idx = d.order.indexOf(id)
+    let shifted = false
+    if (dx && !nextText.includes('\n') && !cur.text.includes('\n')) {
+      let prevEnd = cur.x + oldW
+      for (let k = idx + 1; k < d.order.length; k++) {
+        const sid = d.order[k], sib = els[sid]
+        if (!sib || !sib.created || Math.abs(sib.baseline - cur.baseline) >= 2 || Math.abs(sib.x - prevEnd) >= 8) break
+        prevEnd = sib.x + this.m.width(sib.text, sib.style)
+        els[sid] = { ...sib, x: sib.x + dx, origX: sib.origX + dx, origBox: { ...sib.origBox, x: sib.origBox.x + dx }, maxW: Math.max(20, sib.maxW - dx) }
+        shifted = true
+      }
+    }
+    els[id] = {
+      ...cur,
+      text: nextText,
+      style: nextStyle,
+      wrap: nextWrap,
+      ...(shifted ? { origBox: { ...cur.origBox, w: Math.max(newW, 4) }, maxW: Math.max(cur.maxW + dx, newW) } : {}),
+    }
+    return { ...d, els }
+  }
   setText(id: string, text: string) {
-    return this.commit('Edit text', (d) => this.patchEl(d, id, (e) => (!this.editable(e) || e.text === text ? e : { ...e, text, wrap: d.flow?.enabled ? true : e.wrap })))
+    return this.commit('Edit text', (d) => {
+      const e = d.els[id]
+      return !e || !this.editable(e) || e.text === text ? d : this.resizeSplit(d, id, text, e.style, d.flow?.enabled ? true : e.wrap)
+    })
   }
   setStyle(patch: Partial<TextStyle>, label = 'Format') {
     const s = this.selection; if (!s) return false
-    return s.kind === 'block' ? this.setBlockStyle(s.id, patch, label) : this.commit(label, (d) => this.patchEl(d, s.id, (e) => (this.editable(e) ? { ...e, style: { ...e.style, ...patch } } : e)))
+    if (s.kind === 'block') return this.setBlockStyle(s.id, patch, label)
+    return this.commit(label, (d) => {
+      const e = d.els[s.id]
+      return !e || !this.editable(e) ? d : this.resizeSplit(d, s.id, e.text, { ...e.style, ...patch }, e.wrap)
+    })
+  }
+  /** Commit styled inline runs from TextEditor, keeping 1 element if uniform or splitting into N inline pieces. */
+  commitRuns(id: string, runs: Array<{ text: string; style: TextStyle }>, label = 'Edit text'): boolean {
+    const e0 = this.doc.els[id]
+    if (!e0 || !this.editable(e0)) return false
+    const clean: Array<{ text: string; style: TextStyle }> = []
+    for (const r of runs) {
+      if (!r.text) continue
+      const prev = clean[clean.length - 1]
+      if (prev && same(prev.style, r.style)) prev.text += r.text
+      else clean.push({ text: r.text, style: { ...r.style } })
+    }
+    const fullText = clean.map((r) => r.text).join('')
+    if (clean.length <= 1 || fullText.includes('\n')) {
+      const nextStyle = clean[0]?.style ?? e0.style
+      if (fullText === e0.text && same(nextStyle, e0.style)) return false
+      return this.commit(label, (d) => this.resizeSplit(d, id, fullText, nextStyle, d.flow?.enabled ? true : e0.wrap))
+    }
+
+    const line0 = layoutElement({ ...e0, text: fullText, wrap: false }, this.m).lines[0]
+    const baseX = line0?.x ?? e0.x, baseY = line0?.baseline ?? e0.baseline
+    return this.commit(label, (d) => {
+      const cur = d.els[id]; if (!cur || !this.editable(cur)) return d
+      const els = { ...d.els }, order = d.order.slice(), idx = order.indexOf(id), extra: string[] = []
+      let cx = baseX
+      clean.forEach((r, i) => {
+        const st: TextStyle = { ...r.style, align: 'left' }
+        const rawW = this.m.width(r.text, st)
+        const txt = i < clean.length - 1 ? (r.text.trimEnd() || r.text) : r.text
+        const pw = this.m.width(txt, st)
+        if (i === 0) {
+          els[id] = { ...cur, text: txt, style: st, x: cx, baseline: baseY, origBox: { ...cur.origBox, w: Math.max(pw, 4) }, maxW: Math.max(pw, 20), wrap: false }
+        } else {
+          let nid = `${id}_r${i}_${order.length}`
+          while (els[nid]) nid += 'x'
+          els[nid] = {
+            id: nid, page: cur.page, text: txt, originalText: '', style: st, originalStyle: st,
+            origBox: { x: cx, y: cur.origBox.y, w: Math.max(pw, 4), h: Math.max(st.size * 1.1, cur.origBox.h) },
+            x: cx, baseline: baseY, origX: cx, origBaseline: baseY, maxW: Math.max(pw + 20, cur.maxW - (cx - baseX)),
+            wrap: false, movable: false, ops: [], locked: null, cover: null,
+            mappedFont: cur.mappedFont, fidelity: cur.fidelity, fontNote: cur.fontNote, deleted: false, created: true,
+            ...(cur.pinned ? { pinned: true } : {}),
+          }
+          extra.push(nid)
+        }
+        cx += rawW
+      })
+      order.splice(idx + 1, 0, ...extra)
+      return { ...d, els, order }
+    })
   }
   moveElement(id: string, dx: number, dy: number) {
     return this.commit('Move text', (d) => this.patchEl(d, id, (e) => (this.editable(e) ? { ...e, x: e.x + dx, baseline: e.baseline + dy, maxW: Math.max(e.maxW - dx, e.origBox.w) } : e)))
@@ -131,18 +216,49 @@ export class EditorStore {
   deleteSelected() {
     const s = this.selection; if (!s) return false
     if (s.kind === 'block') return this.commit('Delete paragraph', (d) => ({ ...d, blocks: d.blocks!.map((b) => (b.id === s.id ? { ...b, included: false } : b)), els: this.markDeleted(d, d.blocks!.find((b) => b.id === s.id)!.lineIds) }))
+    const target = this.doc.els[s.id]
+    if (target?.created && !target.ops.length) {
+      const ok = this.commit('Delete text', (d) => {
+        if (!d.els[s.id]) return d
+        const els = { ...d.els }
+        delete els[s.id]
+        return { ...d, els, order: d.order.filter((k) => k !== s.id) }
+      })
+      if (ok) { this.selection = null; this.emit() }
+      return ok
+    }
     return this.commit('Delete text', (d) => this.patchEl(d, s.id, (e) => (this.editable(e) ? { ...e, deleted: true } : e)))
   }
-  private markDeleted(d: DocState, ids: string[]) { const els = { ...d.els }; for (const i of ids) if (!els[i].locked) els[i] = { ...els[i], deleted: true }; return els }
+  private markDeleted(d: DocState, ids: string[]) { const els = { ...d.els }; for (const i of ids) if (this.editable(els[i])) els[i] = { ...els[i], deleted: true }; return els }
   restoreDeleted(id: string) { return this.commit('Restore text', (d) => this.patchEl(d, id, (e) => (e.deleted ? { ...e, deleted: false } : e))) }
   addText(page: number, x: number, baseline: number, text = 'New text') {
     const d0 = this.doc
-    const base = d0.order.map((k) => d0.els[k]).find((e) => e.page === page && !e.locked)?.style
-    const style: TextStyle = base ?? { family: 'Helvetica', bold: false, italic: false, underline: false, strike: false, size: 11, color: [0, 0, 0], highlight: null, charSpacing: 0, wordSpacing: 0, align: 'left', lineHeight: 1.2 }
+    const freq = new Map<string, { n: number; s: TextStyle }>()
+    const pool = d0.order.map((k) => d0.els[k]).filter((e) => !e.locked && !e.deleted && !e.pinned)
+    const pagePool = pool.filter((e) => e.page === page)
+    for (const e of (pagePool.length ? pagePool : pool)) {
+      const key = `${e.style.family}|${Math.round(e.style.size * 2)}`
+      const cur = freq.get(key)
+      freq.set(key, { n: (cur?.n ?? 0) + e.text.length, s: cur?.s ?? e.style })
+    }
+    const base = [...freq.values()].sort((a, b) => b.n - a.n)[0]?.s
+    const style: TextStyle = {
+      family: base?.family ?? 'Helvetica', bold: false, italic: false, underline: false, strike: false,
+      size: base?.size ?? 11, color: base?.color ?? [0, 0, 0], highlight: null,
+      charSpacing: 0, wordSpacing: 0, align: 'left', lineHeight: 1.33,
+    }
     const pm = d0.pages[page]
     const id = `n${Date.now().toString(36)}${d0.order.length}`
     const maxW = Math.max(40, pm.x0 + pm.width - 36 - x)
-    const el: TextElement = { id, page, text, originalText: '', style, originalStyle: style, origBox: { x, y: baseline - 3, w: 40, h: style.size }, x, baseline, origX: x, origBaseline: baseline, maxW, wrap: true, movable: false, ops: [], locked: null, cover: null, mappedFont: 'Helvetica', fidelity: 'exact', fontNote: null, deleted: false, created: true }
+    const bl = baseline - style.size * 0.35
+    const w = Math.max(40, this.m.width(text, style))
+    const el: TextElement = {
+      id, page, text, originalText: '', style, originalStyle: style,
+      origBox: { x, y: bl - style.size * 0.22, w, h: style.size * 1.02 },
+      x, baseline: bl, origX: x, origBaseline: bl, maxW, wrap: true, movable: false,
+      ops: [], locked: null, cover: null, mappedFont: style.family, fidelity: 'exact', fontNote: null,
+      deleted: false, created: true, pinned: true,
+    }
     this.commit('Add text', (d) => ({ ...d, els: { ...d.els, [id]: el }, order: [...d.order, id] }))
     this.selection = { kind: 'el', id }; this.emit()
     return id
@@ -160,8 +276,13 @@ export class EditorStore {
     }))
   }
   /** User explicitly accepts covering the original of a locked element with a flat colour (sampled from the page). */
-  coverLocked(id: string, color: RGB) {
-    return this.commit('Cover & replace', (d) => this.patchEl(d, id, (e) => (e.locked && !e.cover ? { ...e, cover: color } : e)))
+  coverLocked(id: string, color: RGB, fg?: RGB | null) {
+    return this.commit('Cover & replace', (d) => this.patchEl(d, id, (e) => {
+      if (!e.locked || e.cover) return e
+      const style = fg ? { ...e.style, color: fg } : e.style
+      const originalStyle = fg ? { ...e.originalStyle, color: fg } : e.originalStyle
+      return { ...e, cover: color, style, originalStyle }
+    }))
   }
   applyCase(mode: 'upper' | 'lower' | 'title') {
     const s = this.selection; if (!s) return false
@@ -193,7 +314,7 @@ export class EditorStore {
     const sig = (x: TextStyle) => [x.family, x.bold, x.italic, x.size, x.color.join()].join('|')
     const inBlock = this.blockLineIds()
     return {
-      els: d.order.filter((k) => !d.els[k].locked && !d.els[k].deleted && (d.mode === 'design' || !inBlock.has(k)) && sig(d.els[k].style) === sig(ref)),
+      els: d.order.filter((k) => this.editable(d.els[k]) && !d.els[k].deleted && (d.mode === 'design' || !inBlock.has(k)) && sig(d.els[k].style) === sig(ref)),
       blocks: d.mode === 'reflow' ? (d.blocks ?? []).filter((b) => b.included && sig(b.style) === sig(ref)).map((b) => b.id) : [],
     }
   }
@@ -209,7 +330,7 @@ export class EditorStore {
   }
   replaceFamilyEverywhere(family: TextStyle['family']) {
     const d = this.doc, inBlock = this.blockLineIds()
-    const els = d.order.filter((k) => !d.els[k].locked && (d.mode === 'design' || !inBlock.has(k)))
+    const els = d.order.filter((k) => this.editable(d.els[k]) && (d.mode === 'design' || !inBlock.has(k)))
     return this.applyToAll({ els, blocks: d.mode === 'reflow' ? (d.blocks ?? []).filter((b) => b.included).map((b) => b.id) : [] }, { family }, 'Change font everywhere')
   }
   /** Replace text across the document. Returns number of replacements (0 = nothing changed). */
@@ -222,7 +343,7 @@ export class EditorStore {
       const els = { ...d.els }
       for (const id of d.order) {
         const e = els[id]
-        if (e.locked || e.deleted || (d.mode === 'reflow' && inBlock.has(id))) continue
+        if (!this.editable(e) || e.deleted || (d.mode === 'reflow' && inBlock.has(id))) continue
         const t = e.text.replace(re, () => { n++; return repl })
         if (t !== e.text) els[id] = { ...e, text: t }
       }
@@ -289,7 +410,7 @@ export class EditorStore {
       const res = this.cascade()
       for (const id of d.order) {
         const e = d.els[id]
-        if (!isChanged(e) || e.deleted || e.locked) continue
+        if (!isChanged(e) || e.deleted || !this.editable(e)) continue
         const is = elementIssues(d, e, this.m).filter((i) => i.kind !== 'collision')
         const r = res.rects.get(id)
         if (r) {
@@ -376,7 +497,7 @@ export function flowOverlays(doc: DocState, res: CascadeResult): { pages: Array<
     const e = doc.els[id]; if (e.deleted) continue
     const sh = res.shifts.get(id)
     const rect = res.rects.get(id) ?? e.origBox
-    pages[sh?.page ?? e.page]?.push({ key: id, id, kind: 'el', rect, locked: !!e.locked, changed: isChanged(e) })
+    pages[sh?.page ?? e.page]?.push({ key: id, id, kind: 'el', rect, locked: !!e.locked && !e.cover && !e.created, changed: isChanged(e) })
   }
   return { pages, pageCount: res.pageCount }
 }

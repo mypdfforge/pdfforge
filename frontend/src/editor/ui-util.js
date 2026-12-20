@@ -8,15 +8,46 @@ export const FONT_CSS = {
 export const FAMILIES = [['Helvetica', 'Sans (Helvetica)'], ['Times', 'Serif (Times)'], ['Courier', 'Mono (Courier)']]
 export const ago = (t) => { const s = Math.floor((Date.now() - t) / 1000); if (s < 60) return 'just now'; if (s < 3600) return `${Math.floor(s / 60)} min ago`; if (s < 86400) return `${Math.floor(s / 3600)} h ago`; return new Date(t).toLocaleDateString() }
 export const mb = (n) => (n / 1048576).toFixed(n > 1048576 * 10 ? 0 : 1) + ' MB'
-/** Average colour around a box, sampled from the rendered canvas just outside it; null if the surroundings are not uniform. */
+export const canCoverLocked = (reason) => !!reason && /form|pattern|unsupported|invisible|ocr/i.test(reason)
+
+const med = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0 }
+
+/** Dominant interior background and top-contrast ink colour, sampled inside rect (falls back to perimeter if needed). */
 export function sampleBackground(canvas, rect, page, zoom) {
   try {
-    const ctx = canvas.getContext('2d'), k = canvas.width / (page.width * zoom)
+    if (!canvas?.width || !canvas?.height) return { color: [1, 1, 1], uniform: false, fg: null }
+    const ctx = canvas.getContext('2d', { willReadFrequently: true }), k = canvas.width / (page.width * zoom)
     const L = (rect.x - page.x0) * zoom * k, T = (page.y0 + page.height - (rect.y + rect.h)) * zoom * k, W = rect.w * zoom * k, H = rect.h * zoom * k
-    const pts = [[L - 3, T - 3], [L + W + 3, T - 3], [L - 3, T + H + 3], [L + W + 3, T + H + 3], [L + W / 2, T - 3], [L + W / 2, T + H + 3]]
-    const px = pts.map(([x, y]) => ctx.getImageData(Math.max(0, Math.min(canvas.width - 1, x)), Math.max(0, Math.min(canvas.height - 1, y)), 1, 1).data)
-    const avg = [0, 1, 2].map((i) => px.reduce((s, p) => s + p[i], 0) / px.length)
-    const spread = Math.max(...[0, 1, 2].map((i) => Math.max(...px.map((p) => Math.abs(p[i] - avg[i])))))
-    return spread < 10 ? { color: avg.map((v) => v / 255), uniform: true } : { color: [1, 1, 1], uniform: false }
-  } catch { return { color: [1, 1, 1], uniform: false } }
+    const ix0 = Math.max(0, Math.floor(L)), iy0 = Math.max(0, Math.floor(T))
+    const iw = Math.max(1, Math.min(canvas.width - ix0, Math.ceil(L + W) - ix0))
+    const ih = Math.max(1, Math.min(canvas.height - iy0, Math.ceil(T + H) - iy0))
+    const data = ctx.getImageData(ix0, iy0, iw, ih).data
+    const stride = Math.max(1, Math.floor((iw * ih) / 600)), samples = [], buckets = new Map()
+    for (let p = 0; p < iw * ih; p += stride) {
+      const o = p * 4, r = data[o], g = data[o + 1], b = data[o + 2]
+      samples.push([r, g, b])
+      const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
+      buckets.set(key, (buckets.get(key) ?? 0) + 1)
+    }
+    const topKey = [...buckets.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0
+    const cr = ((topKey >> 8) & 15) * 16 + 8, cg = ((topKey >> 4) & 15) * 16 + 8, cb = (topKey & 15) * 16 + 8
+    const bgPx = samples.filter(([r, g, b]) => Math.max(Math.abs(r - cr), Math.abs(g - cg), Math.abs(b - cb)) <= 18)
+    const bgSrc = bgPx.length ? bgPx : samples
+    const bg255 = [0, 1, 2].map((i) => med(bgSrc.map((p) => p[i])))
+
+    const ink = [], nonInk = []
+    for (const [r, g, b] of samples) {
+      const dist = Math.abs(r - bg255[0]) + Math.abs(g - bg255[1]) + Math.abs(b - bg255[2])
+      if (dist > 24) ink.push({ r, g, b, dist })
+      else nonInk.push([r, g, b])
+    }
+    let fg = null
+    if (ink.length) {
+      ink.sort((a, b) => b.dist - a.dist)
+      const top = ink.slice(0, Math.max(1, Math.min(30, Math.ceil(ink.length * 0.2))))
+      fg = [med(top.map((p) => p.r)) / 255, med(top.map((p) => p.g)) / 255, med(top.map((p) => p.b)) / 255]
+    }
+    const uniform = nonInk.length > 0 && bgPx.length / Math.max(1, nonInk.length) >= 0.75
+    return { color: bg255.map((v) => v / 255), uniform, fg }
+  } catch { return { color: [1, 1, 1], uniform: false, fg: null } }
 }

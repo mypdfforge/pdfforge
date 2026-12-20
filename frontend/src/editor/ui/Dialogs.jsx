@@ -85,7 +85,7 @@ export function FindDialog({ store, onClose, notify }) {
   const [find, setFind] = useState(''), [rep, setRep] = useState(''), [cs, setCs] = useState(false)
   const esc = find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const d = store.doc
-  const count = find ? [...d.order.map((k) => d.els[k]).filter((e) => !e.locked && !e.deleted).map((e) => e.text), ...(d.mode === 'reflow' ? (d.blocks || []).map((b) => b.text) : [])].reduce((n, t) => n + (t.match(new RegExp(esc, cs ? 'g' : 'gi')) || []).length, 0) : 0
+  const count = find ? [...d.order.map((k) => d.els[k]).filter((e) => (!e.locked || !!e.cover || e.created) && !e.deleted).map((e) => e.text), ...(d.mode === 'reflow' ? (d.blocks || []).map((b) => b.text) : [])].reduce((n, t) => n + (t.match(new RegExp(esc, cs ? 'g' : 'gi')) || []).length, 0) : 0
   return (
     <Modal title="Find & replace" onClose={onClose}>
       <div style={{ display: 'grid', gap: 8 }}>

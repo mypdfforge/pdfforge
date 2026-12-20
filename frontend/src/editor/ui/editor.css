@@ -35,7 +35,8 @@
 .pe-ov.lock:hover { border:1px dashed var(--text3); background:var(--tint-muted); }
 .pe-ov.paint { cursor:copy; }
 .pe-page.tool-add { cursor:crosshair; }
-.pe-edit { position:absolute; z-index:5; background:var(--paper); border:2px solid var(--brand); border-radius:3px; resize:none; overflow:hidden; padding:0 1px !important; margin:0; box-shadow:var(--shadow-page); white-space:pre; }
+.pe-edit { position:absolute; z-index:5; background:var(--paper); border:2px solid var(--brand); border-radius:3px; resize:none; overflow:hidden; padding:0 1px !important; margin:0; box-shadow:var(--shadow-page); white-space:pre; outline:none; box-sizing:border-box; }
+.pe-edit::selection, .pe-edit *::selection { background:rgba(59, 130, 246, 0.32); }
 .pe-edit.wrap { white-space:pre-wrap; }
 .pe-hint { position:absolute; z-index:6; font-size:11px; padding:4px 8px; border-radius:6px; background:var(--bg2); border:1px solid var(--border2); color:var(--text2); box-shadow:var(--shadow); white-space:nowrap; }
 .pe-hint.bad { color:var(--red); border-color:var(--red); }

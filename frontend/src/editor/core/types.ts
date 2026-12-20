@@ -17,13 +17,14 @@ export type TextElement = {
   style: TextStyle; originalStyle: TextStyle
   origBox: Rect; x: number; baseline: number; origX: number; origBaseline: number
   maxW: number // allowed width (original text-region boundary), not the page edge
+  box?: { x: number; w: number } // alignment container (table cell, column lane, or row span)
   wrap: boolean // Design Lock: wrap onto extra lines inside maxW instead of one overflowing line
   movable: boolean // original drawing can be translated in place (no dependence on a neighbouring advance)
   ops: number[] // content-stream instructions that draw this text (removed on export when edited)
   locked: string | null // reason this text cannot be safely edited in place
   cover: RGB | null // set only when the user explicitly accepts "cover & replace" for a locked element
   mappedFont: string; fidelity: Fidelity; fontNote: string | null
-  deleted: boolean; created: boolean
+  deleted: boolean; created: boolean; pinned?: boolean
 }
 
 export type Role = 'heading' | 'paragraph' | 'bullet'

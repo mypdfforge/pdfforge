@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { AlertCircle, Lock, ShieldCheck, Check, Minimize2, Lightbulb } from 'lucide-react'
-import { FAMILIES } from '../ui-util.js'
+import { FAMILIES, canCoverLocked } from '../ui-util.js'
 import { FAMILY_LABEL, stripSubset } from '../core/fonts.ts'
 import { fitToPage } from '../core/squeeze.ts'
 import { auditATS } from '../core/ats.ts'
@@ -8,7 +8,7 @@ import { auditATS } from '../core/ats.ts'
 const KIND = { overflow: 'Overflow', collision: 'Overlap', encoding: 'Font' }
 const FID = { exact: ['Original font', 'pe-ok'], 'metric-compatible': ['Metric-compatible standard font', 'pe-ok'], substituted: ['Substituted font', ''] }
 
-export default function Inspector({ session, store, doc, sel, target, issues, pageCount, cur, onMode, onCover, onEdit, onSelect }) {
+export default function Inspector({ session, store, doc, sel, target, issues, pageCount, cur, onCover, onEdit, onSelect }) {
   const [fam, setFam] = useState('Helvetica')
   const isBlock = sel?.kind === 'block'
   const mine = sel ? (issues.byId[sel.id] || issues.all.filter((i) => i.id === sel.id)) : []
@@ -21,7 +21,7 @@ export default function Inspector({ session, store, doc, sel, target, issues, pa
       <section>
         <h4>Selection</h4>
         {!target && <div className="pe-muted">Click text to select it. Double-click (or press Enter) to edit. Use <b>Add text</b> in the toolbar to place new text.</div>}
-        {target && !isBlock && <ElementInfo store={store} el={target} mine={mine} onMode={onMode} onCover={onCover} onEdit={() => onEdit(sel)} />}
+        {target && !isBlock && <ElementInfo store={store} el={target} mine={mine} onCover={onCover} onEdit={() => onEdit(sel)} />}
         {target && isBlock && <BlockInfo store={store} b={target} onEdit={() => onEdit(sel)} />}
       </section>
 
@@ -55,7 +55,7 @@ export default function Inspector({ session, store, doc, sel, target, issues, pa
         <h4>Whole document</h4>
         <div className="row"><span>Pages</span><b>{pageCount}{pageCount !== origPages ? ` (was ${origPages})` : ''}</b></div>
         <div className="row"><span>Edited items</span><b>{changed}</b></div>
-        <div className="row"><span>Mode</span><b>{doc.mode === 'design' ? 'Design Lock' : 'Document Reflow'}</b></div>
+        <div className="row"><span>Mode</span><b>Design Lock (Live Flow)</b></div>
         <div className="pe-actions" style={{ alignItems: 'center' }}>
           <select className="pe-sel" aria-label="Font for whole document" value={fam} onChange={(e) => setFam(e.target.value)}>{FAMILIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
           <button className="btn btn-ghost" onClick={() => store.replaceFamilyEverywhere(fam)}>Use everywhere</button>
@@ -75,7 +75,7 @@ export default function Inspector({ session, store, doc, sel, target, issues, pa
           )}
         </div>
         <div className="pe-muted" style={{ marginTop: 8 }}>
-          {doc.mode === 'design' ? 'Design Lock keeps every original position. Longer text is flagged, never clipped or drawn over neighbours.' : 'Document Reflow moves following paragraphs and adds pages as text grows. Images and vector graphics are not tracked, so check pages that contain them.'}
+          Design Lock keeps original columns and tables aligned while pushing rows down automatically as you type.
         </div>
       </section>
 
@@ -86,7 +86,7 @@ export default function Inspector({ session, store, doc, sel, target, issues, pa
   )
 }
 
-function ElementInfo({ store, el, mine, onMode, onCover, onEdit }) {
+function ElementInfo({ store, el, mine, onCover, onEdit }) {
   const f = FID[el.fidelity] || FID.substituted
   const edited = el.text !== el.originalText
   return (
@@ -97,7 +97,7 @@ function ElementInfo({ store, el, mine, onMode, onCover, onEdit }) {
       </div>
       {el.locked && !el.cover && !el.created && (
         <div className="pe-card pe-warn"><Lock size={13} style={{ verticalAlign: -2 }} /> <b>Locked.</b> {el.locked}
-          {/form|pattern|unsupported/i.test(el.locked) && <div className="pe-actions"><button className="btn btn-ghost" onClick={() => onCover(el)}>Cover &amp; replace…</button></div>}
+          {canCoverLocked(el.locked) && <div className="pe-actions"><button className="btn btn-ghost" onClick={() => onCover(el)}>Cover &amp; replace…</button></div>}
         </div>
       )}
       <div className="row"><span>Original font</span><b title={el.mappedFont}>{stripSubset(el.mappedFont) || 'unknown'}</b></div>
@@ -112,9 +112,8 @@ function ElementInfo({ store, el, mine, onMode, onCover, onEdit }) {
         <div key={i} className="pe-card pe-warn" style={{ marginTop: 8 }}><AlertCircle size={13} style={{ verticalAlign: -2 }} /> {it.message}
           {it.kind === 'overflow' && <div className="pe-actions">
             <button className="btn btn-ghost" onClick={() => store.setWrap(el.id, true)}>Wrap onto extra lines</button>
-            <button className="btn btn-ghost" onClick={() => store.shrinkToFit(el.id)}>Shrink to fit</button>
-            <button className="btn btn-ghost" onClick={() => onMode('reflow')}>Use Reflow</button></div>}
-          {it.kind === 'collision' && <div className="pe-actions"><button className="btn btn-ghost" onClick={() => store.shrinkToFit(el.id)}>Shrink to fit</button><button className="btn btn-ghost" onClick={() => onMode('reflow')}>Use Reflow</button></div>}
+            <button className="btn btn-ghost" onClick={() => store.shrinkToFit(el.id)}>Shrink to fit</button></div>}
+          {it.kind === 'collision' && <div className="pe-actions"><button className="btn btn-ghost" onClick={() => store.shrinkToFit(el.id)}>Shrink to fit</button></div>}
         </div>
       ))}
       <div className="pe-actions">

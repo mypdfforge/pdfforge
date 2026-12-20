@@ -13,7 +13,7 @@ const Btn = ({ icon, label, on, accent, ...p }) => (
   <button type="button" className={`pe-tb${on ? ' on' : ''}${accent ? ' accent' : ''}`} title={label} aria-label={label} aria-pressed={on === undefined ? undefined : !!on} {...p}>{icon}</button>
 )
 
-export function TopBar({ doc, store, saveState, saveDetail, zoom, setZoom, onBack, onRename, onExport, onFind, onVersions, onMode, exporting, toggleSide, canVersions }) {
+export function TopBar({ doc, store, saveState, saveDetail, zoom, setZoom, onBack, onRename, onExport, onFind, onVersions, exporting, toggleSide, canVersions }) {
   const [ic, text] = SAVE[saveState] || SAVE.off
   return (
     <div className="pe-bar" role="toolbar" aria-label="Document">
@@ -28,30 +28,28 @@ export function TopBar({ doc, store, saveState, saveDetail, zoom, setZoom, onBac
       <span style={{ fontSize: 12, minWidth: 40, textAlign: 'center' }} aria-live="polite">{Math.round(zoom * 100)}%</span>
       <Btn icon={<ZoomIn size={15} />} label="Zoom in" onClick={() => setZoom(Math.min(3, +(zoom + 0.1).toFixed(2)))} />
       <div className="pe-sep" />
-      <select className="pe-sel" aria-label="Editing mode" value={doc.mode} onChange={(e) => onMode(e.target.value)} title="Design Lock keeps the original layout. Document Reflow lets paragraphs grow and flow onto new pages.">
+      <select className="pe-sel" aria-label="Editing mode" value="design" disabled title="Fixed to Design Lock">
         <option value="design">Design Lock</option>
-        <option value="reflow">Document Reflow</option>
       </select>
-      {doc.mode === 'design' && (
-        <button
-          type="button"
-          className={`pe-tb${doc.flow?.enabled ? ' on' : ''}`}
-          aria-pressed={!!doc.flow?.enabled}
-          onClick={() => store.setFlowEnabled(!doc.flow?.enabled)}
-          style={{
-            fontSize: 12,
-            padding: '3px 10px',
-            fontWeight: 600,
-            borderRadius: 6,
-            background: doc.flow?.enabled ? 'var(--brand)' : 'transparent',
-            color: doc.flow?.enabled ? 'var(--ink-on-accent)' : 'inherit',
-            border: doc.flow?.enabled ? '1px solid var(--brand)' : '1px solid var(--border2)',
-            cursor: 'pointer'
-          }}
-          title="Push following text down as you type, per column (Word-like fluid reflow)">
-          <Zap size={12} aria-hidden="true" /> Live Flow: {doc.flow?.enabled ? 'ON' : 'OFF'}
-        </button>
-      )}
+      <button
+        type="button"
+        className="pe-tb on"
+        aria-pressed={true}
+        disabled
+        style={{
+          fontSize: 12,
+          padding: '3px 10px',
+          fontWeight: 600,
+          borderRadius: 6,
+          background: 'var(--brand)',
+          color: 'var(--ink-on-accent)',
+          border: '1px solid var(--brand)',
+          opacity: 1,
+          cursor: 'default'
+        }}
+        title="Live Flow is always ON to keep columns, tables, and rows aligned">
+        <Zap size={12} aria-hidden="true" /> Live Flow: ON
+      </button>
       <Btn icon={<Search size={15} />} label="Find & replace" onClick={onFind} />
       <Btn icon={<History size={15} />} label="Version history" onClick={onVersions} disabled={!canVersions} />
       <span className="pe-spacer" />
@@ -62,13 +60,13 @@ export function TopBar({ doc, store, saveState, saveDetail, zoom, setZoom, onBac
   )
 }
 
-export function FormatBar({ store, target, style, tool, setTool, onApplyAll, matchCount }) {
+export function FormatBar({ store, target, style, tool, setTool, onApplyAll, matchCount, onStyle }) {
   const off = !target || !style
-  const set = (patch, label) => store.setStyle(patch, label)
+  const set = (patch, label) => (onStyle ? onStyle(patch, label) : store.setStyle(patch, label))
   const s = style || { family: 'Helvetica', size: 11, bold: false, italic: false, underline: false, strike: false, color: [0, 0, 0], highlight: null, align: 'left', lineHeight: 1.2, charSpacing: 0, wordSpacing: 0 }
   const kind = target?.kind
   return (
-    <div className="pe-bar fmt" role="toolbar" aria-label="Text formatting">
+    <div className="pe-bar fmt" role="toolbar" aria-label="Text formatting" onMouseDown={(e) => { if (e.target.closest('button')) e.preventDefault() }}>
       <select className="pe-sel" aria-label="Font family" disabled={off} value={s.family} onChange={(e) => set({ family: e.target.value }, 'Font family')}>
         {FAMILIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
