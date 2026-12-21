@@ -8,12 +8,17 @@
 .pe-title { font-weight:600; font-size:14px; max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:transparent !important; border:1px solid transparent !important; padding:4px 8px !important; }
 .pe-title:hover, .pe-title:focus { border-color:var(--border2) !important; }
 .pe-spacer { flex:1; }
-.pe-tb { height:30px; min-width:30px; padding:0 8px; display:inline-flex; align-items:center; justify-content:center; gap:4px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--text2); cursor:pointer; font:inherit; font-size:12px; }
+.pe-tb { height:30px; min-width:30px; padding:0 8px; display:inline-flex; align-items:center; justify-content:center; gap:4px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--text); cursor:pointer; font:inherit; font-size:12px; font-weight:500; }
 .pe-tb:hover:not(:disabled) { background:var(--bg3); color:var(--text); }
-.pe-tb:disabled { opacity:.4; cursor:not-allowed; }
+.pe-tb:disabled { opacity:.55; cursor:not-allowed; }
 .pe-tb.on { background:var(--bg4); color:var(--text); border-color:var(--border2); }
-.pe-tb.accent.on { background:var(--accent); color:var(--ink-on-accent); }
-.pe select.pe-sel, .pe input.pe-num { height:30px; padding:0 8px; font-size:12px; }
+.pe-tb.box { border-color:var(--border2); background:var(--bg2); color:var(--text); font-weight:600; padding:0 10px; white-space:nowrap; }
+.pe-tb.box:hover:not(:disabled) { border-color:var(--brand); background:var(--bg3); }
+.pe-tb.accent.on { background:var(--accent); color:var(--ink-on-accent); border-color:var(--accent); }
+.pe select.pe-sel, .pe input.pe-num { height:30px; padding:0 8px; font-size:12px; background:var(--bg2); color:var(--text); border-color:var(--border2); font-weight:500; }
+.pe select.pe-sel:disabled, .pe input.pe-num:disabled { opacity:.68; color:var(--text); background:var(--bg2); cursor:not-allowed; }
+[data-theme="light"] .pe-bar .pe-tb, [data-theme="light"] .pe-bar .pe-sel, [data-theme="light"] .pe-bar .pe-num { color:#09090B; }
+[data-theme="light"] .pe-bar .pe-sel, [data-theme="light"] .pe-bar .pe-num, [data-theme="light"] .pe-bar .pe-tb.box { background:#FFFFFF; }
 .pe input.pe-num { width:56px; }
 .pe input[type=color] { width:28px; height:28px; padding:0; border:1px solid var(--border2); border-radius:6px; background:none; cursor:pointer; }
 .pe-body { flex:1; min-height:0; display:grid; grid-template-columns:132px minmax(0,1fr) 304px; }

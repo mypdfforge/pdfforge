@@ -58,7 +58,7 @@ export default function Inspector({ session, store, doc, sel, target, issues, pa
         <div className="row"><span>Mode</span><b>Design Lock (Live Flow)</b></div>
         <div className="pe-actions" style={{ alignItems: 'center' }}>
           <select className="pe-sel" aria-label="Font for whole document" value={fam} onChange={(e) => setFam(e.target.value)}>{FAMILIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-          <button className="btn btn-ghost" onClick={() => store.replaceFamilyEverywhere(fam)}>Use everywhere</button>
+          <button className="btn btn-ghost" onClick={async () => { await store.m?.loadFamily?.(fam); store.replaceFamilyEverywhere(fam) }}>Use everywhere</button>
         </div>
         <div style={{ marginTop: 10, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button className="btn btn-ghost" style={{ fontSize: 12, padding: '4px 8px' }} onClick={() => {

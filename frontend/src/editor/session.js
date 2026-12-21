@@ -1,7 +1,7 @@
 // One open document: engine (worker), pdf.js doc, measurer, store. Owns preview rendering and export. Everything runs on this device.
 import { createEngine } from './core/engineClient.ts'
 import { extractDocument } from './core/extract.ts'
-import { Measurer } from './core/fonts.ts'
+import { Measurer, isStandardFamily } from './core/fonts.ts'
 import { EditorStore, flowOverlays } from './core/store.ts'
 import { buildPlan } from './core/plan.ts'
 import { overlaysByPage } from './core/overlays.ts'
@@ -45,6 +45,8 @@ export async function openSession({ bytes, name, restored, makeWorker, onProgres
       doc = { ...doc, objects: r.doc.objects, tables: r.doc.tables }
       notes = r.notes
     }
+    const usedFonts = new Set(Object.values(doc.els || {}).map((e) => e.style?.family).filter((f) => f && !isStandardFamily(f)))
+    if (usedFonts.size) await Promise.all([...usedFonts].map((f) => m.loadFamily(f)))
     return new Session({ engine, pdf, task, m, store: new EditorStore(doc, m), bytes, notes, pdfjs })
   } catch (e) { task?.destroy?.(); engine.close(); throw e }
 }

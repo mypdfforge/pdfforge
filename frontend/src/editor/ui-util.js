@@ -1,11 +1,9 @@
+import { FAMILY_META } from './core/fonts.ts'
+
 export const hex = (c) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('')
 export const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
-export const FONT_CSS = {
-  Helvetica: "Helvetica, Arial, 'Liberation Sans', sans-serif",
-  Times: "'Times New Roman', Times, 'Liberation Serif', serif",
-  Courier: "'Courier New', Courier, 'Liberation Mono', monospace",
-}
-export const FAMILIES = [['Helvetica', 'Sans (Helvetica)'], ['Times', 'Serif (Times)'], ['Courier', 'Mono (Courier)']]
+export const FONT_CSS = Object.fromEntries(FAMILY_META.map((m) => [m.id, m.css]))
+export const FAMILIES = FAMILY_META.map((m) => [m.id, m.label])
 export const ago = (t) => { const s = Math.floor((Date.now() - t) / 1000); if (s < 60) return 'just now'; if (s < 3600) return `${Math.floor(s / 60)} min ago`; if (s < 86400) return `${Math.floor(s / 3600)} h ago`; return new Date(t).toLocaleDateString() }
 export const mb = (n) => (n / 1048576).toFixed(n > 1048576 * 10 ? 0 : 1) + ' MB'
 export const canCoverLocked = (reason) => !!reason && /form|pattern|unsupported|invisible|ocr/i.test(reason)

@@ -560,3 +560,20 @@ test('addText stays pinned at click point without disrupting tables/pages and de
   assert.equal(s.doc.els[id], undefined, 'created element removed cleanly')
   assert.equal(s.doc.order.length, baseCount, 'existing elements unaffected')
 })
+
+test('custom TTF font families measure, embed via fontkit, and export cleanly', async () => {
+  const { validateExport } = await import('../core/validate.ts')
+  const { getPdfjs } = await import('./helpers.ts')
+  const { doc, m, engine } = await open('resume.pdf')
+  const s = new EditorStore(doc, m)
+  const el = find(doc, 'Jane Doe')
+  await m.loadFamily('Inter')
+  s.select({ kind: 'el', id: el.id })
+  s.setStyle({ family: 'Inter', bold: true }, 'Font family')
+  assert.ok(m.width('Jane Doe', s.doc.els[el.id].style) > 0)
+
+  const plan = buildPlan(s.doc, m)
+  const { bytes } = await engine.build(plan)
+  const val = await validateExport(await getPdfjs(), bytes, s.doc, plan)
+  assert.ok(val.ok, JSON.stringify(val))
+})

@@ -1,9 +1,10 @@
 // PdfEngine: all pdf-lib work. Runs in a Web Worker (worker/exportWorker.ts) or in-thread as fallback.
 import { parseContent, analyze, rewrite } from './contentStream.ts'
 import type { Analysis, ShowOp } from './contentStream.ts'
+import fontkit from '@pdf-lib/fontkit'
 import { readContent, readFonts, metricsFor, toBytes } from './pdflibInfo.ts'
-import { standardName } from './fonts.ts'
-import type { FontInfo } from './fonts.ts'
+import { standardName, isStandardFamily, fallbackFamily, loadFontBytes } from './fonts.ts'
+import type { FontInfo, Family } from './fonts.ts'
 import type { Plan, PlanPage, Draw, BuildReport } from './types.ts'
 
 export type EngineCode = 'encrypted' | 'corrupt' | 'too-large' | 'cancelled'
@@ -55,6 +56,28 @@ export class PdfEngine {
       return f
     }
     const indices = opts.only ?? plan.pages.map((_, i) => i)
+    const customNeeded = new Map<string, { family: Family; bold: boolean; italic: boolean }>()
+    for (const idx of indices) {
+      for (const d of plan.pages[idx].draws) {
+        if (d.kind === 'text' && !isStandardFamily(d.family)) {
+          const name = standardName(d.family, d.bold, d.italic)
+          if (!customNeeded.has(name)) customNeeded.set(name, { family: d.family, bold: d.bold, italic: d.italic })
+        }
+      }
+    }
+    if (customNeeded.size) {
+      doc.registerFontkit(fontkit)
+      await Promise.all([...customNeeded.entries()].map(async ([name, spec]) => {
+        const bytes = await loadFontBytes(spec.family, spec.bold, spec.italic)
+        if (!bytes) {
+          const fb = getFont(standardName(fallbackFamily(spec.family), spec.bold, spec.italic))
+          fonts.set(name, fb); sets.set(name, new Set(fb.getCharacterSet()))
+          return
+        }
+        const f = await doc.embedFont(bytes)
+        fonts.set(name, f); sets.set(name, new Set(f.getCharacterSet()))
+      }))
+    }
     const out: any[] = []
     for (let k = 0; k < indices.length; k++) {
       if (opts.isCancelled?.()) throw new EngineError('cancelled', 'Cancelled')
