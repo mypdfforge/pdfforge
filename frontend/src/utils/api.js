@@ -1,8 +1,7 @@
 import { clientMerge, clientSplit, clientRotate, clientDeletePages, clientCompress } from './pdfClient'
 import { clientPdfToImages, clientPdfToJpg } from './pdfToImageClient'
 
-// Backend is decommissioned — all operations run 100% in-browser.
-export const wakeRender = () => {}
+// All operations run 100% in-browser.
 
 export const mergePDFs   = (files)                => clientMerge(files)
 export const splitPDF    = (file, p)              => clientSplit(file, p)

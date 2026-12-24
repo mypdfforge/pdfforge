@@ -43,6 +43,23 @@ fn encode_actual_text(s: &str) -> Vec<u8> {
     actual
 }
 
+fn build_tounicode_cmap(entries: &BTreeMap<u16, String>) -> String {
+    let mut cmap = String::from(
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n",
+    );
+    let items: Vec<_> = entries.iter().filter(|(_, s)| !s.is_empty()).collect();
+    for chunk in items.chunks(100) {
+        cmap += &format!("{} beginbfchar\n", chunk.len());
+        for (g, s) in chunk {
+            let hex: String = s.encode_utf16().map(|u| format!("{:04X}", u)).collect();
+            cmap += &format!("<{:04X}> <{}>\n", g, hex);
+        }
+        cmap += "endbfchar\n";
+    }
+    cmap += "endcmap CMapName currentdict /CMap defineresource pop end end\n";
+    cmap
+}
+
 pub fn write(
     pages: &[LPage],
     page: &Page,
@@ -60,15 +77,18 @@ pub fn write(
     };
 
     pdf.catalog(cat).pages(tree);
+    let info_id = Ref::new(3);
+    pdf.document_info(info_id)
+        .producer(pdf_writer::TextStr("PDFForge docx2pdf 0.1.0 (build 2026-12-13T20:20:00+05:30)"));
 
     // Collect used glyphs for primary variants and fallbacks
-    let mut used: [BTreeMap<u16, char>; 4] = [
+    let mut used: [BTreeMap<u16, String>; 4] = [
         BTreeMap::new(),
         BTreeMap::new(),
         BTreeMap::new(),
         BTreeMap::new(),
     ];
-    let mut fb_used: Vec<BTreeMap<u16, char>> = vec![BTreeMap::new(); faces.fallbacks.len()];
+    let mut fb_used: Vec<BTreeMap<u16, String>> = vec![BTreeMap::new(); faces.fallbacks.len()];
 
     for p in pages {
         for l in &p.lines {
@@ -78,9 +98,15 @@ pub fn write(
                         if g.gid != 0 {
                             if g.font_idx == 0 {
                                 let idx = font_variant_index(s.bold, s.italic, font_bytes, faces);
-                                used[idx].entry(g.gid).or_insert(g.cluster_char);
+                                let entry = used[idx].entry(g.gid).or_insert_with(|| g.cluster_text.clone());
+                                if entry.is_empty() && !g.cluster_text.is_empty() {
+                                    *entry = g.cluster_text.clone();
+                                }
                             } else if g.font_idx - 1 < fb_used.len() {
-                                fb_used[g.font_idx - 1].entry(g.gid).or_insert(g.cluster_char);
+                                let entry = fb_used[g.font_idx - 1].entry(g.gid).or_insert_with(|| g.cluster_text.clone());
+                                if entry.is_empty() && !g.cluster_text.is_empty() {
+                                    *entry = g.cluster_text.clone();
+                                }
                             }
                         }
                     }
@@ -94,9 +120,9 @@ pub fn write(
                     if gid.0 != 0 {
                         if font_idx == 0 {
                             let idx = font_variant_index(s.bold, s.italic, font_bytes, faces);
-                            used[idx].insert(gid.0, c);
+                            used[idx].entry(gid.0).or_insert_with(|| c.to_string());
                         } else if font_idx - 1 < fb_used.len() {
-                            fb_used[font_idx - 1].insert(gid.0, c);
+                            fb_used[font_idx - 1].entry(gid.0).or_insert_with(|| c.to_string());
                         }
                     }
                 }
@@ -203,24 +229,7 @@ pub fn write(
                 }
             }
 
-            let mut cmap = String::from(
-                "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n",
-            );
-            let items: Vec<_> = used[idx].iter().collect();
-            for chunk in items.chunks(100) {
-                cmap += &format!("{} beginbfchar\n", chunk.len());
-                for (g, c) in chunk {
-                    let mut buf = [0u16; 2];
-                    let hex: String = c
-                        .encode_utf16(&mut buf)
-                        .iter()
-                        .map(|u| format!("{:04X}", u))
-                        .collect();
-                    cmap += &format!("<{:04X}> <{}>\n", g, hex);
-                }
-                cmap += "endbfchar\n";
-            }
-            cmap += "endcmap CMapName currentdict /CMap defineresource pop end end\n";
+            let cmap = build_tounicode_cmap(&used[idx]);
             pdf.stream(tou_id, cmap.as_bytes());
 
             pdf.type0_font(font_id)
@@ -294,24 +303,7 @@ pub fn write(
             }
         }
 
-        let mut cmap = String::from(
-            "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n",
-        );
-        let items: Vec<_> = fb_used[i].iter().collect();
-        for chunk in items.chunks(100) {
-            cmap += &format!("{} beginbfchar\n", chunk.len());
-            for (g, c) in chunk {
-                let mut buf = [0u16; 2];
-                let hex: String = c
-                    .encode_utf16(&mut buf)
-                    .iter()
-                    .map(|u| format!("{:04X}", u))
-                    .collect();
-                cmap += &format!("<{:04X}> <{}>\n", g, hex);
-            }
-            cmap += "endbfchar\n";
-        }
-        cmap += "endcmap CMapName currentdict /CMap defineresource pop end end\n";
+        let cmap = build_tounicode_cmap(&fb_used[i]);
         pdf.stream(tou_id, cmap.as_bytes());
 
         pdf.type0_font(font_id)
@@ -470,14 +462,6 @@ pub fn write(
                     3 => faces.bold_italic.or(faces.bold).or(faces.italic).unwrap_or(faces.regular),
                     _ => faces.regular,
                 };
-                let has_actual = span.logical_text.is_some();
-                if let Some(logical) = &span.logical_text {
-                    let actual = encode_actual_text(logical);
-                    c.begin_marked_content_with_properties(Name(b"Span"))
-                        .properties()
-                        .pair(Name(b"ActualText"), Str(&actual));
-                }
-
                 let font_tag = metas[idx].tag;
                 let mut cur_font_tag = font_tag.to_vec();
 
@@ -486,51 +470,83 @@ pub fn write(
                 let mut regular_start_x = cur_x;
 
                 if let Some(glyphs) = &span.shaped_glyphs {
-                    for g in glyphs {
-                        let tag = if g.font_idx == 0 {
-                            font_tag.to_vec()
-                        } else {
-                            format!("FB{}", g.font_idx).into_bytes()
-                        };
-                        if tag != cur_font_tag || g.x_offset.abs() > 0.01 || g.y_offset.abs() > 0.01 {
-                            if !regular_bytes.is_empty() {
-                                c.begin_text()
-                                    .set_font(Name(&cur_font_tag), span.size)
-                                    .next_line(regular_start_x, base_y)
-                                    .show(Str(&regular_bytes))
-                                    .end_text();
-                                regular_bytes.clear();
-                            }
-                            cur_font_tag = tag;
-                            regular_start_x = cur_x;
+                    c.begin_text();
+                    if let Some(logical) = &span.logical_text {
+                        let actual = encode_actual_text(logical);
+                        c.begin_marked_content_with_properties(Name(b"Span"))
+                            .properties()
+                            .pair(Name(b"ActualText"), Str(&actual));
+                    }
+                    let is_rtl = span.text.chars().any(crate::layout::is_rtl_char);
+                    if is_rtl {
+                        let mut positions: Vec<(f32, f32)> = Vec::with_capacity(glyphs.len());
+                        let mut vx = span.x;
+                        for g in glyphs {
+                            positions.push((vx + g.x_offset, base_y + g.y_offset));
+                            vx += g.x_advance;
                         }
-                        if g.x_offset.abs() > 0.01 || g.y_offset.abs() > 0.01 {
-                            c.begin_text()
-                                .set_font(Name(&cur_font_tag), span.size)
-                                .next_line(cur_x + g.x_offset, base_y + g.y_offset)
-                                .show(Str(&g.gid.to_be_bytes()))
-                                .end_text();
-                            cur_x += g.x_advance;
-                            regular_start_x = cur_x;
-                        } else {
-                            if regular_bytes.is_empty() {
+                        for (g, &(gx, gy)) in glyphs.iter().zip(positions.iter()).rev() {
+                            let tag = if g.font_idx == 0 {
+                                font_tag.to_vec()
+                            } else {
+                                format!("FB{}", g.font_idx).into_bytes()
+                            };
+                            c.set_font(Name(&tag), span.size)
+                                .set_text_matrix([1.0, 0.0, 0.0, 1.0, gx, gy])
+                                .show(Str(&g.gid.to_be_bytes()));
+                        }
+                    } else {
+                        for g in glyphs {
+                            let tag = if g.font_idx == 0 {
+                                font_tag.to_vec()
+                            } else {
+                                format!("FB{}", g.font_idx).into_bytes()
+                            };
+                            if tag != cur_font_tag || g.x_offset.abs() > 0.01 || g.y_offset.abs() > 0.01 {
+                                if !regular_bytes.is_empty() {
+                                    c.set_font(Name(&cur_font_tag), span.size)
+                                        .set_text_matrix([1.0, 0.0, 0.0, 1.0, regular_start_x, base_y])
+                                        .show(Str(&regular_bytes));
+                                    regular_bytes.clear();
+                                }
+                                cur_font_tag = tag;
                                 regular_start_x = cur_x;
                             }
-                            regular_bytes.extend_from_slice(&g.gid.to_be_bytes());
-                            cur_x += g.x_advance;
+                            if g.x_offset.abs() > 0.01 || g.y_offset.abs() > 0.01 {
+                                c.set_font(Name(&cur_font_tag), span.size)
+                                    .set_text_matrix([1.0, 0.0, 0.0, 1.0, cur_x + g.x_offset, base_y + g.y_offset])
+                                    .show(Str(&g.gid.to_be_bytes()));
+                                cur_x += g.x_advance;
+                                regular_start_x = cur_x;
+                            } else {
+                                if regular_bytes.is_empty() {
+                                    regular_start_x = cur_x;
+                                }
+                                regular_bytes.extend_from_slice(&g.gid.to_be_bytes());
+                                cur_x += g.x_advance;
+                            }
+                        }
+                        if !regular_bytes.is_empty() {
+                            c.set_font(Name(&cur_font_tag), span.size)
+                                .set_text_matrix([1.0, 0.0, 0.0, 1.0, regular_start_x, base_y])
+                                .show(Str(&regular_bytes));
                         }
                     }
-                    if !regular_bytes.is_empty() {
-                        c.begin_text()
-                            .set_font(Name(&cur_font_tag), span.size)
-                            .next_line(regular_start_x, base_y)
-                            .show(Str(&regular_bytes))
-                            .end_text();
-                    }
-                    if has_actual {
+                    if span.logical_text.is_some() {
                         c.end_marked_content();
                     }
+                    c.end_text();
                     continue;
+                }
+
+                let has_actual = span.logical_text.is_some();
+                if has_actual {
+                    if let Some(logical) = &span.logical_text {
+                        let actual = encode_actual_text(logical);
+                        c.begin_marked_content_with_properties(Name(b"Span"))
+                            .properties()
+                            .pair(Name(b"ActualText"), Str(&actual));
+                    }
                 }
 
                 for ch in span.text.chars() {

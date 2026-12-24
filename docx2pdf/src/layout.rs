@@ -8,7 +8,7 @@ pub struct ShapedGlyph {
     pub x_advance: f32,
     pub x_offset: f32,
     pub y_offset: f32,
-    pub cluster_char: char,
+    pub cluster_text: String,
 }
 
 #[derive(Clone, Debug)]
@@ -161,6 +161,41 @@ pub fn is_complex_script(c: char) -> bool {
     is_arabic(c) || is_indic(c) || is_hebrew(c)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScriptKind {
+    Devanagari,
+    Arabic,
+    Hebrew,
+    Other,
+}
+
+fn char_script(c: char) -> ScriptKind {
+    if is_indic(c) {
+        ScriptKind::Devanagari
+    } else if is_arabic(c) {
+        ScriptKind::Arabic
+    } else if is_hebrew(c) {
+        ScriptKind::Hebrew
+    } else {
+        ScriptKind::Other
+    }
+}
+
+fn is_combining_or_joiner(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0300}'..='\u{036F}'
+            | '\u{064B}'..='\u{065F}'
+            | '\u{0670}'
+            | '\u{0900}'..='\u{0903}'
+            | '\u{093A}'..='\u{094F}'
+            | '\u{0951}'..='\u{0957}'
+            | '\u{0962}'..='\u{0963}'
+            | '\u{200C}'..='\u{200D}'
+            | '\u{FE0E}'..='\u{FE0F}'
+    )
+}
+
 fn shape_span_text(
     text: &str,
     faces: &FaceSet,
@@ -176,18 +211,26 @@ fn shape_span_text(
         return (glyphs, 0.0);
     }
 
-    // Group contiguous chars by resolved font_idx so rustybuzz shapes each script run with its font
+    // Group into script-runs (never split combining marks/clusters across fonts)
     let mut start = 0;
     while start < chars.len() {
-        let (_, _, first_idx) = faces.find_glyph(chars[start].1, bold, italic);
+        let run_script = char_script(chars[start].1);
         let mut end = start + 1;
         while end < chars.len() {
-            let (_, _, idx) = faces.find_glyph(chars[end].1, bold, italic);
-            if idx != first_idx {
+            let ch = chars[end].1;
+            if is_combining_or_joiner(ch) || char_script(ch) == run_script {
+                end += 1;
+            } else {
                 break;
             }
-            end += 1;
         }
+
+        // Pick ONE font covering the base characters of this script-run
+        let first_idx = chars[start..end]
+            .iter()
+            .find(|&&(_, c)| !c.is_whitespace() && !is_combining_or_joiner(c))
+            .map(|&(_, c)| faces.find_glyph(c, bold, italic).2)
+            .unwrap_or_else(|| faces.find_glyph(chars[start].1, bold, italic).2);
 
         let byte_start = chars[start].0;
         let byte_end = if end < chars.len() { chars[end].0 } else { text.len() };
@@ -198,18 +241,40 @@ fn shape_span_text(
             let upm = rb_face.units_per_em().max(1) as f32;
             let mut buf = rustybuzz::UnicodeBuffer::new();
             buf.push_str(slice);
+            match run_script {
+                ScriptKind::Devanagari => buf.set_script(rustybuzz::script::DEVANAGARI),
+                ScriptKind::Arabic => buf.set_script(rustybuzz::script::ARABIC),
+                ScriptKind::Hebrew => buf.set_script(rustybuzz::script::HEBREW),
+                ScriptKind::Other => {}
+            }
             if is_rtl {
                 buf.set_direction(rustybuzz::Direction::RightToLeft);
+            } else {
+                buf.set_direction(rustybuzz::Direction::LeftToRight);
             }
             let output = rustybuzz::shape(&rb_face, &[], buf);
             let infos = output.glyph_infos();
             let positions = output.glyph_positions();
+
+            // Compute byte range [c_start, c_end) for each HarfBuzz cluster
+            let mut unique_clusters: Vec<usize> = infos.iter().map(|i| i.cluster as usize).collect();
+            unique_clusters.sort_unstable();
+            unique_clusters.dedup();
+            let mut seen_clusters = std::collections::HashSet::new();
+
             for (info, pos) in infos.iter().zip(positions.iter()) {
-                let cluster_byte = info.cluster as usize;
-                let cluster_char = slice[cluster_byte.min(slice.len())..]
-                    .chars()
-                    .next()
-                    .unwrap_or(' ');
+                let c_start = (info.cluster as usize).min(slice.len());
+                let cluster_text = if seen_clusters.insert(c_start) {
+                    let c_end = unique_clusters
+                        .iter()
+                        .copied()
+                        .find(|&c| c > c_start)
+                        .unwrap_or(slice.len())
+                        .min(slice.len());
+                    slice[c_start..c_end].to_string()
+                } else {
+                    String::new()
+                };
                 let x_adv = (pos.x_advance as f32 / upm) * size;
                 let x_off = (pos.x_offset as f32 / upm) * size;
                 let y_off = (pos.y_offset as f32 / upm) * size;
@@ -220,7 +285,7 @@ fn shape_span_text(
                     x_advance: x_adv,
                     x_offset: x_off,
                     y_offset: y_off,
-                    cluster_char,
+                    cluster_text,
                 });
             }
         } else {
@@ -234,7 +299,7 @@ fn shape_span_text(
                     x_advance: adv,
                     x_offset: 0.0,
                     y_offset: 0.0,
-                    cluster_char: ch,
+                    cluster_text: ch.to_string(),
                 });
             }
         }

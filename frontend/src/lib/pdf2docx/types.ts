@@ -180,6 +180,7 @@ export interface ParagraphBlock {
   isSpacer?: boolean;
   /** Force a page break before this paragraph (page start). */
   pageBreakBefore?: boolean;
+  tabStops?: Array<{ val: 'center' | 'right'; posPt: number }>;
 }
 
 export interface ParagraphBox {

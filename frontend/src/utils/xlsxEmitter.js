@@ -57,12 +57,15 @@ export function buildWorkbookFromAst(ast, ExcelJS, options = {}) {
         const cell = row.cells[cIdx];
         const excelCell = excelRow.getCell(curCol);
 
-        // Assign numeric or string value
+        // Assign typed value (numeric, date, boolean, error, or string)
         if (cell.isNumeric && typeof cell.rawValue === 'number') {
           excelCell.value = cell.rawValue;
-          if (cell.formatCode) {
-            excelCell.numFmt = cell.formatCode;
-          }
+          if (cell.formatCode) excelCell.numFmt = cell.formatCode;
+        } else if (cell.rawValue instanceof Date) {
+          excelCell.value = cell.rawValue;
+          excelCell.numFmt = cell.formatCode || 'yyyy-mm-dd';
+        } else if (typeof cell.rawValue === 'boolean') {
+          excelCell.value = cell.rawValue;
         } else {
           excelCell.value = cell.text;
         }

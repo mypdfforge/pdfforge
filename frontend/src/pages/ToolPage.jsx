@@ -56,59 +56,6 @@ const CONFIGS = {
 // ── Tools that get the new unified grid view ───────────────────────────
 const GRID_TOOLS = new Set(['split','extract','delete','duplicate'])
 
-// ── MultiFileSidebar ──────────────────────────────────────────────────
-function MultiFileSidebar({ files, onReorder, onRemove, dropZoneJSX, onRun, status }) {
-  return (
-    <div style={{ height:'100%', display:'flex', flexDirection:'column' }}>
-      <div style={{ padding:'8px 10px', borderBottom:'1px solid var(--border)', fontSize:'10px', fontWeight:700, color:'var(--text3)', textTransform:'uppercase', letterSpacing:'.06em' }}>Files to merge ({files.length})</div>
-      <div style={{ flex:1, overflowY:'auto', padding:'10px', display:'flex', flexDirection:'column', gap:'8px' }}>
-        {dropZoneJSX}
-        {files.length === 0 ? (
-          <div style={{ textAlign:'center', padding:'16px 12px', color:'var(--text3)', fontSize:'12px' }}>
-            <FileText size={22} color="var(--text3)" style={{ margin:'0 auto 6px', display:'block', opacity:0.35 }} />
-            Drop 2+ PDFs above to merge
-          </div>
-        ) : (
-          files.map((f, i) => (
-            <div key={i} style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'7px', padding:'7px 8px', display:'flex', alignItems:'center', gap:'8px' }}>
-              <FileText size={14} color="var(--brand)" style={{ flexShrink:0 }} />
-              <div style={{ flex:1, minWidth:0 }}>
-                <div style={{ fontSize:'11px', color:'var(--text)', fontWeight:600, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{f.name}</div>
-                <div style={{ fontSize:'9px', color:'var(--text3)' }}>{(f.size/1024).toFixed(0)} KB</div>
-              </div>
-              <div style={{ display:'flex', flexDirection:'column', gap:'1px' }}>
-                <button onClick={()=>{ if(i>0){const n=[...files];[n[i-1],n[i]]=[n[i],n[i-1]];onReorder(n)} }} disabled={i===0} style={{ background:'none', border:'none', color:i===0?'var(--border)':'var(--text2)', cursor:i===0?'default':'pointer', padding:'1px', display:'flex', alignItems:'center' }} aria-label="Move up"><ChevronUp size={12}/></button>
-                <button onClick={()=>{ if(i<files.length-1){const n=[...files];[n[i],n[i+1]]=[n[i+1],n[i]];onReorder(n)} }} disabled={i===files.length-1} style={{ background:'none', border:'none', color:i===files.length-1?'var(--border)':'var(--text2)', cursor:i===files.length-1?'default':'pointer', padding:'1px', display:'flex', alignItems:'center' }} aria-label="Move down"><ChevronDown size={12}/></button>
-              </div>
-              <button onClick={()=>onRemove(i)} style={{ background:'none', border:'none', color:'var(--text3)', cursor:'pointer', padding:'2px', display:'flex', alignItems:'center' }} aria-label="Remove file"><X size={13}/></button>
-            </div>
-          ))
-        )}
-        {files.length >= 2 && (
-          <button onClick={onRun} disabled={status==='loading'}
-            style={{ width:'100%', padding:'10px', fontSize:'13px', fontWeight:600, borderRadius:'9px', border:'none',
-              cursor:status==='loading'?'not-allowed':'pointer', marginTop:'4px',
-              display:'flex', alignItems:'center', justifyContent:'center', gap:'7px',
-              background:status==='done'?'var(--green)':status==='loading'?'var(--bg3)':'var(--accent)',
-              color:status==='loading'?'var(--text2)':'var(--ink-on-accent)',
-              boxShadow:status!=='loading'?'var(--shadow)':'none' }}>
-            {status==='loading' ? (
-              <><Loader2 size={14} className="spin"/> Merging…</>
-            ) : status==='done' ? (
-              <><Check size={14}/> Downloaded!</>
-            ) : (
-              'Merge '+files.length+' PDFs'
-            )}
-          </button>
-        )}
-        {files.length === 1 && (
-          <p style={{ fontSize:'11px', color:'var(--text3)', textAlign:'center', margin:0 }}>Add at least one more PDF</p>
-        )}
-      </div>
-    </div>
-  )
-}
-
 // ── ZoomModal — full-screen high-res page view ─────────────────────────
 function ZoomModal({ file, pageNum, onClose }) {
   const [imgSrc,  setImgSrc]  = useState(null)
@@ -485,9 +432,6 @@ function LegacyToolPageInner({ toolId, initialFiles, onBack, dark, onToggleTheme
     setVals(v => ({ ...v, pages: [...selectedPages].sort((a,b)=>a-b).join(',') }))
   }, [selectedPages])
 
-  // Wake Render backend on mount so it's warm when the user clicks run
-  useEffect(() => { if (!cfg?.clientSide) api.wakeRender() }, [])  // browser-only tools never need the server
-
   // Handle per-page context menu actions
   const handlePageAction = useCallback((action, pageNum) => {
     if (action === 'zoom') {
@@ -796,7 +740,6 @@ function LegacyToolPageInner({ toolId, initialFiles, onBack, dark, onToggleTheme
 
   const inputFields    = cfg.fields.filter(f => f.type !== 'checkbox')
   const checkboxFields = cfg.fields.filter(f => f.type === 'checkbox')
-  const isMerge        = toolId === 'merge'
   const isGridTool     = GRID_TOOLS.has(toolId)   // tools that get the new unified grid
   const showSplit      = !cfg.noPreview
 
@@ -822,7 +765,7 @@ function LegacyToolPageInner({ toolId, initialFiles, onBack, dark, onToggleTheme
         </div>
       )}
       {dropZoneJSX}
-      {!isMerge && files.length>0 && (
+      {files.length>0 && (
         <div style={{ background:'var(--bg2)', border:'1px solid var(--border)', borderRadius:'10px', padding:'8px 12px' }}>
           {files.map((f,i) => (
             <div key={i} style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'5px 0', borderBottom:i<files.length-1?'1px solid var(--border)':'none' }}>
@@ -927,9 +870,7 @@ function LegacyToolPageInner({ toolId, initialFiles, onBack, dark, onToggleTheme
 
           {/* ── Left controls panel ── */}
           <div className="tp-controls-panel" style={{ width:'280px', flexShrink:0, borderRight:'1px solid var(--border)', overflow:'hidden' }}>
-            {isMerge
-              ? <MultiFileSidebar files={files} onReorder={setFiles} onRemove={i=>setFiles(p=>p.filter((_,j)=>j!==i))} dropZoneJSX={dropZoneJSX} onRun={run} status={status}/>
-              : controlsJSX}
+            {controlsJSX}
           </div>
 
           {/* ── Right: unified grid for grid tools, classic preview for others ── */}
@@ -949,14 +890,12 @@ function LegacyToolPageInner({ toolId, initialFiles, onBack, dark, onToggleTheme
             /* Classic 2-panel for split/rotate/merge etc */
             <div className="tp-preview-wrap" style={{ flex:1, display:'flex', overflow:'hidden' }}>
               {/* Mini page sidebar */}
-              {!isMerge && (
-                <div className="tp-mini-sidebar" style={{ width:'150px', flexShrink:0, borderRight:'1px solid var(--border)', background:'var(--bg2)', display:'flex', flexDirection:'column', overflow:'hidden' }}>
-                  <div style={{ padding:'8px 10px', borderBottom:'1px solid var(--border)', fontSize:'10px', fontWeight:700, letterSpacing:'.06em', textTransform:'uppercase', color:'var(--text3)' }}>Pages</div>
-                  <div style={{ flex:1, overflow:'hidden' }}>
-                    <ClassicPageSidebar file={files[0]} selectedPages={selectedPages} onSelectionChange={setSelectedPages}/>
-                  </div>
+              <div className="tp-mini-sidebar" style={{ width:'150px', flexShrink:0, borderRight:'1px solid var(--border)', background:'var(--bg2)', display:'flex', flexDirection:'column', overflow:'hidden' }}>
+                <div style={{ padding:'8px 10px', borderBottom:'1px solid var(--border)', fontSize:'10px', fontWeight:700, letterSpacing:'.06em', textTransform:'uppercase', color:'var(--text3)' }}>Pages</div>
+                <div style={{ flex:1, overflow:'hidden' }}>
+                  <ClassicPageSidebar file={files[0]} selectedPages={selectedPages} onSelectionChange={setSelectedPages}/>
                 </div>
-              )}
+              </div>
               {/* Preview */}
               <div style={{ flex:1, overflow:'hidden' }}>
                 <ClassicPreviewPanel file={files[0]} selectedPages={selectedPages}/>
@@ -1070,7 +1009,12 @@ function LegacyToolPageInner({ toolId, initialFiles, onBack, dark, onToggleTheme
             </div>
           )}
           {toolId === 'pdf-to-xlsx' && (
-            <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'12px', marginTop:'4px' }}>
+            <div style={{ display:'flex', flexDirection:'column', gap:'8px', marginTop:'4px' }}>
+              <div style={{ fontSize:'12px', color:'var(--text2)', display:'flex', alignItems:'center', gap:'6px' }}>
+                <Info size={13} color="var(--accent2)" style={{ flexShrink:0 }}/>
+                <span>If your PDF contains multiple languages (Arabic, CJK, Hindi, Cyrillic, etc.) or is scanned, please select <strong>OCR Mode</strong>.</span>
+              </div>
+              <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'12px' }}>
               <button
                 type="button"
                 onClick={() => setExcelMode('standard')}
@@ -1112,9 +1056,10 @@ function LegacyToolPageInner({ toolId, initialFiles, onBack, dark, onToggleTheme
                   </span>
                 </div>
                 <p style={{ margin:0, fontSize:'11.5px', color:'var(--text3)', lineHeight:1.4 }}>
-                  For scanned or image-based PDFs. Runs 100% on-device for free, with no limits.
+                  For scanned, image-based, or multi-language PDFs. Runs 100% on-device for free, with no limits.
                 </p>
               </button>
+              </div>
             </div>
           )}
           {toolId === 'word-to-pdf' ? (

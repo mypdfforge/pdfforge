@@ -71,7 +71,55 @@ export function detectHeadersAndFooters(
     samples.sort((a, b) => a.y - b.y || a.x - b.x);
     const pw = pageWidths[0] || 595;
     const hasPageNumber = samples.some((s) => PAGE_NUM_RE.test(s.text.trim()));
-    const blocks = samples.map((s) => {
+    // Group samples sharing the same baseline into one <w:tabs>-aligned paragraph when split left/center/right
+    const rows: WordLine[][] = [];
+    for (const s of samples) {
+      const last = rows[rows.length - 1];
+      if (last && Math.abs(last[0].y - s.y) <= 4) last.push(s);
+      else rows.push([s]);
+    }
+    const contentW = Math.max(200, pw - 108);
+    const blocks = rows.map((row) => {
+      // Split single WordLine at wide horizontal gaps (>= 40pt) so left/center/right items get <w:tabs>
+      const segs: WordLine[] = [];
+      for (const r of row) {
+        const sps = [...r.spans].sort((a, b) => a.x - b.x);
+        if (sps.length <= 1) { segs.push(r); continue; }
+        let cur: typeof sps = [sps[0]];
+        for (let k = 1; k < sps.length; k++) {
+          const prev = cur[cur.length - 1];
+          if (sps[k].x - (prev.x + prev.w) >= 40) {
+            segs.push({ ...r, x: cur[0].x, xEnd: prev.x + prev.w, w: prev.x + prev.w - cur[0].x, text: cur.map((x) => x.text).join('').trim(), spans: cur });
+            cur = [{ ...sps[k], text: sps[k].text.replace(/^\s+/, '') }];
+          } else {
+            cur.push(sps[k]);
+          }
+        }
+        const last = cur[cur.length - 1];
+        segs.push({ ...r, x: cur[0].x, xEnd: last.x + last.w, w: last.x + last.w - cur[0].x, text: cur.map((x) => x.text).join('').trim(), spans: cur });
+      }
+      if (segs.length >= 2) {
+        segs.sort((a, b) => a.x - b.x);
+        const mergedSpans = segs.flatMap((s, idx) =>
+          idx === 0 ? s.spans : [{ ...s.spans[0], text: '\t' }, ...s.spans]
+        );
+        const combined: WordLine = {
+          ...segs[0],
+          xEnd: Math.max(...segs.map((r) => r.xEnd)),
+          w: Math.max(...segs.map((r) => r.xEnd)) - segs[0].x,
+          text: segs.map((r) => r.text).join('\t'),
+          spans: mergedSpans,
+        };
+        const p = paragraphFromLines([combined], pw, 11, { marginLeft: 54, marginRight: 54 });
+        p.alignment = 'left';
+        p.tabStops = segs.length === 2
+          ? [{ val: 'right', posPt: contentW }]
+          : [{ val: 'center', posPt: contentW / 2 }, { val: 'right', posPt: contentW }];
+        p.spaceAfterPt = 0;
+        p.pdfLineWidthPt = undefined;
+        return p;
+      }
+      const s = segs[0];
       const p = paragraphFromLines([s], pw, 11, { marginLeft: 36, marginRight: 36 });
       const cx = (s.x + s.xEnd) / 2;
       const rightGap = pw - s.xEnd;

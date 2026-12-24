@@ -1,13 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { TOOLS, RUNS_LABEL } from '../utils/tools'
+import { TOOLS, RUNS_LABEL, searchTools } from '../utils/tools'
 
 export default function CommandPalette({ onClose, onSelect }) {
   const [q, setQ] = useState('')
   const [i, setI] = useState(0)
   const ref = useRef()
   useEffect(() => { ref.current?.focus() }, [])
-  const s = q.trim().toLowerCase()
-  const list = (s ? TOOLS.filter(t => (t.label + ' ' + t.desc).toLowerCase().includes(s)) : TOOLS).slice(0, 12)
+  const list = searchTools(q, TOOLS).slice(0, 12)
   const pick = (t) => { onSelect(t.id); onClose() }
   const onKey = (e) => {
     if (e.key === 'Escape') onClose()

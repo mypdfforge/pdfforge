@@ -111,7 +111,9 @@ fn parse_styles(xml: &str) -> Styles {
     let mut in_doc_defaults = false;
 
     loop {
-        match r.read_event() {
+        let ev = r.read_event();
+        let is_empty_tag = matches!(&ev, Ok(Event::Empty(_)));
+        match ev {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                 match e.local_name().as_ref() {
                     b"docDefaults" => in_doc_defaults = true,
@@ -667,7 +669,9 @@ pub fn parse(bytes: &[u8]) -> Result<Doc, String> {
     let (mut in_drawing, mut cur_drawing_rel_id, mut cur_drawing_cx, mut cur_drawing_cy) = (false, None, None, None);
 
     loop {
-        match r.read_event() {
+        let ev = r.read_event();
+        let is_empty_tag = matches!(&ev, Ok(Event::Empty(_)));
+        match ev {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                 match e.local_name().as_ref() {
                     b"tbl" => {
@@ -811,7 +815,7 @@ pub fn parse(bytes: &[u8]) -> Result<Doc, String> {
                             current_r_monospace = Some(lower.contains("courier") || lower.contains("mono") || lower.contains("consolas"));
                         }
                     }
-                    b"t" => in_t = true,
+                    b"t" if !is_empty_tag => in_t = true,
                     b"pgSz" => {
                         if let Some(w) = attr(&e, b"w").and_then(|v| v.parse::<f32>().ok()) { doc.page.w_pt = w / 20.0; }
                         if let Some(h) = attr(&e, b"h").and_then(|v| v.parse::<f32>().ok()) { doc.page.h_pt = h / 20.0; }

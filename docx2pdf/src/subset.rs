@@ -176,7 +176,7 @@ fn get_metric(gid: u16, hmtx: &[u8], num_hmetrics: usize) -> (u16, i16) {
     (0, 0)
 }
 
-pub fn subset_ttf(font_bytes: &[u8], used_gids: &BTreeMap<u16, char>) -> Vec<u8> {
+pub fn subset_ttf(font_bytes: &[u8], used_gids: &BTreeMap<u16, String>) -> Vec<u8> {
     if used_gids.is_empty() {
         return font_bytes.to_vec();
     }

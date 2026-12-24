@@ -176,12 +176,14 @@ mod tests {
         let fb_faces: Vec<_> = fb.iter().map(|b| ttf_parser::Face::parse(b, 0).unwrap()).collect();
         let faces = load_faces(&reg, &fb, &reg_face, &fb_faces);
 
-        // 1. P0 Dingbats: ✔ ✗ ✔️ should resolve to real glyphs in SegoeUISymbol & emit ToUnicode
+        // 1. P0 Dingbats + Devanagari + Arabic + Hebrew + §09 w:br + §13 monospace
         let docx = make_test_docx(
             r#"<w:p><w:r><w:t>✔ Yes ✗ No ✔️ Done</w:t></w:r></w:p>
-               <w:p><w:r><w:t>مرحبا بالعالم</w:t></w:r></w:p>
+               <w:p><w:r><w:t>مرحباً بكم</w:t></w:r></w:p>
                <w:p><w:r><w:t>https://example.com/api/v1/executions?limit=50&amp;offset=100</w:t></w:r></w:p>
-               <w:p><w:r><w:rPr><w:rFonts w:ascii="Consolas"/></w:rPr><w:tab/><w:t xml:space="preserve">  let x = 1;</w:t></w:r></w:p>"#,
+               <w:p><w:r><w:rPr><w:rFonts w:ascii="Consolas"/></w:rPr><w:tab/><w:t xml:space="preserve">  let x = 1;</w:t></w:r></w:p>
+               <w:p><w:r><w:t>दस्तावेज़</w:t></w:r></w:p>
+               <w:p><w:r><w:rPr><w:i/></w:rPr><w:t>3. Italic</w:t><w:br/></w:r><w:r><w:rPr><w:strike/></w:rPr><w:t>4. Strike</w:t><w:br/></w:r></w:p>"#,
         );
         let doc = parse::parse(&docx).unwrap();
         let pages = layout::layout(&doc, &faces);
@@ -189,14 +191,18 @@ mod tests {
 
         // Verify RTL span carries logical_text and shaped_glyphs
         let rtl_line = &pages[0].lines[1];
-        assert_eq!(rtl_line.spans[0].logical_text.as_deref(), Some("مرحبا بالعالم"));
+        assert_eq!(rtl_line.spans[0].logical_text.as_deref(), Some("مرحباً بكم"));
         assert!(rtl_line.spans[0].shaped_glyphs.as_ref().map(|g| !g.is_empty()).unwrap_or(false));
 
         // Verify code block preserves tab + leading spaces
         let code_line = &pages[0].lines[3];
         assert!(code_line.spans[0].text.starts_with("      let x = 1;"));
 
-        // Verify PDF output contains /ActualText for RTL and ToUnicode for ✔ (2714) and ✗ (2717)
+        // Verify §09 w:br between styled runs produces separate lines
+        assert!(pages[0].lines.iter().any(|l| l.spans.iter().any(|s| s.text.contains("3. Italic"))));
+        assert!(pages[0].lines.iter().any(|l| l.spans.iter().any(|s| s.text.contains("4. Strike"))));
+
+        // Verify PDF output contains /Producer, /ActualText, and ToUnicode for ✔ (2714) and ✗ (2717)
         let font_bytes_set = pdf::FontBytesSet {
             regular: &reg,
             bold: None,
@@ -206,6 +212,7 @@ mod tests {
         };
         let pdf_bytes = pdf::write(&pages, &doc.page, &doc, &font_bytes_set, &faces);
         let pdf_str = String::from_utf8_lossy(&pdf_bytes);
+        assert!(pdf_str.contains("PDFForge docx2pdf"));
         assert!(pdf_str.contains("<2714>"));
         assert!(pdf_str.contains("<2717>"));
 

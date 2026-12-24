@@ -32,4 +32,89 @@ assert(fills('TOTAL Amount') && fills('TOTAL WITH TAXES'), 'row fills lost')
 assert(String(find('Brigade Enterprises Limited.').value) && find('Brigade Enterprises Limited.').row < find('Description').row)
 // 6. borders survive on merged cells
 assert(ws.getCell(find('Quantity').address).border?.top, 'merged cell lost border')
+
+// 7. Unit tests for universal algorithmic fixes
+const { _internal } = await import('./src/utils/pdfToExcel.js')
+
+// 7a. Mixed-alignment phantom-column merge
+{
+  const bodyRows = [
+    { band: 'tableBody', segs: [{ x: 232, w: 61, text: 'Input Expression' }, { x: 364, w: 56, text: 'Formula Output' }] },
+    { band: 'tableBody', segs: [{ x: 318, w: 13, text: '100' }, { x: 444, w: 13, text: '100' }] },
+    { band: 'tableBody', segs: [{ x: 250, w: 30, text: 'VALID' }, { x: 380, w: 30, text: 'VALID' }] },
+  ]
+  const edges = _internal.streamEdges(bodyRows, 842, 595)
+  assert.equal(edges.length - 1, 2, 'Mixed-alignment column must stay 1 column per header (2 total, 0 phantom)')
+}
+
+// 7b. Format-pattern guard, accounting parentheses, UTC dates, times, booleans, Excel errors
+{
+  assert.equal(_internal.inferCellValue('0.0000%', 'Number Format Applied').kind, 'text')
+  assert.equal(_internal.inferCellValue('0.00E+00').kind, 'text')
+  assert.equal(_internal.inferCellValue('"$"#,##0.00').kind, 'text')
+  assert.equal(_internal.inferCellValue('yyyy-mm-dd').kind, 'text')
+  assert.equal(_internal.inferCellValue('hh:mm:ss.000').kind, 'text')
+
+  const acc = _internal.inferCellValue('(-4,829,100.50)')
+  assert.equal(acc.kind, 'number')
+  assert.equal(acc.value, -4829100.5)
+  assert.equal(acc.numFmt, '(#,##0.00)')
+
+  const dt = _internal.inferCellValue('2026-10-31')
+  assert.equal(dt.kind, 'date')
+  assert.equal(dt.value.toISOString(), '2026-10-31T00:00:00.000Z')
+  assert.equal(dt.numFmt, 'yyyy-mm-dd')
+
+  const tm = _internal.inferCellValue('21:35:59.125')
+  assert.equal(tm.kind, 'time')
+  assert.equal(tm.numFmt, 'hh:mm:ss.000')
+  assert(Math.abs(tm.value - (21 * 3600 + 35 * 60 + 59.125) / 86400) < 1e-9)
+
+  assert.deepEqual(_internal.inferCellValue('True'), { kind: 'boolean', value: true })
+  assert.deepEqual(_internal.inferCellValue('FALSE'), { kind: 'boolean', value: false })
+  assert.deepEqual(_internal.inferCellValue('#DIV/0!'), { kind: 'error', value: '#DIV/0!' })
+  assert.deepEqual(_internal.inferCellValue('#REF!'), { kind: 'error', value: '#REF!' })
+}
+
+// 7c. Mode-based fill sampling (excluding text boxes)
+{
+  const w = 20, h = 10, data = new Uint8ClampedArray(w * h * 4)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4
+    // Dark header #1E293B (30,41,59) with white text (255,255,255) in middle
+    const isText = x >= 4 && x <= 15 && y >= 2 && y <= 7
+    data[i] = isText ? 255 : 30; data[i + 1] = isText ? 255 : 41; data[i + 2] = isText ? 255 : 59; data[i + 3] = 255
+  }
+  const { fill } = _internal.sampleBoxColors({ data, width: w, height: h }, 0, 0, w, h, [{ x0: 4, y0: 2, x1: 15, y1: 7 }])
+  assert.deepEqual(fill, [30, 41, 59], 'Mode perimeter fill must exclude text pixels')
+}
+
+// 7d. Alignment inference
+{
+  assert.equal(_internal.inferAlign(30, 80, 28, 150, 'text'), 'left')
+  assert.equal(_internal.inferAlign(210, 270, 160, 275, 'number'), 'right')
+  assert.equal(_internal.inferAlign(120, 160, 100, 180, 'text'), 'center')
+}
+
+// 7e. Mojibake detector
+{
+  assert.equal(_internal.isGarbled('þæþóþ°þ¨þ˜þßþ•', true), true)
+  assert.equal(_internal.isGarbled('N\x00‹¡{—g\x01R¡', true), true)
+  assert.equal(_internal.isGarbled('CostCenter_E_48', true), false)
+}
+
+// 7f. Row-level header fill consensus
+{
+  const wbTest = new ExcelJS.Workbook()
+  const wsTest = wbTest.addWorksheet('HdrTest')
+  wsTest.getCell(1, 1).value = 'Col A'
+  wsTest.getCell(1, 2).value = 'Col B'
+  wsTest.getCell(1, 3).value = 'Col C'
+  wsTest.getCell(1, 4).value = 'Col D'
+  _internal.applyHeaderFillConsensus(wsTest, 1, 4, [[30, 42, 60], [31, 43, 61], [113, 120, 134], [30, 42, 60]])
+  assert.equal(wsTest.getCell(1, 3).fill?.fgColor?.argb, 'FF1E2A3C')
+  assert.equal(wsTest.getCell(1, 3).font?.color?.argb, 'FFFFFFFF')
+  assert.equal(wsTest.getCell(1, 3).font?.bold, true)
+}
+
 console.log('PASS: pdfToExcel')

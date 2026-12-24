@@ -34,7 +34,7 @@ function renderRunXml(
 
   // Child order follows CT_RPr in ECMA-376 so strict consumers never reject the file.
   const rPr: string[] = [
-    `<w:rFonts w:ascii="${escapeXml(font)}" w:hAnsi="${escapeXml(font)}" w:cs="${escapeXml(font)}"/>`,
+    `<w:rFonts w:ascii="${escapeXml(font)}" w:hAnsi="${escapeXml(font)}" w:eastAsia="${escapeXml(font)}" w:cs="${escapeXml(font)}"/>`,
     sp.bold ? '<w:b/><w:bCs/>' : '',
     sp.italic ? '<w:i/><w:iCs/>' : '',
     sp.strike ? '<w:strike/>' : '',
@@ -104,12 +104,18 @@ export function renderParagraphXml(p: ParagraphBlock, ctx: CompileCtx): string {
   if (pRtl) pPr.push('<w:bidi/>');
 
   const before = ptToTwips(p.spaceBeforePt ?? 0);
-  const after = ptToTwips(p.spaceAfterPt ?? 4);
-  const lineMult =
-    p.lineHeightPt && p.fontSize > 0
-      ? Math.min(480, Math.max(240, Math.round((p.lineHeightPt / p.fontSize) * 240)))
-      : 264;
-  pPr.push(`<w:spacing w:before="${before}" w:after="${after}" w:line="${lineMult}" w:lineRule="auto"/>`);
+  const after = ptToTwips(p.spaceAfterPt ?? 0);
+  if (p.lineHeightPt && p.fontSize > 0) {
+    const floorTw = ptToTwips(p.fontSize * 1.05, 220);
+    const lineTw = Math.min(ptToTwips(p.fontSize * 2.2, 600), Math.max(floorTw, ptToTwips(p.lineHeightPt, floorTw)));
+    pPr.push(`<w:spacing w:before="${before}" w:after="${after}" w:line="${lineTw}" w:lineRule="atLeast"/>`);
+  } else {
+    pPr.push(`<w:spacing w:before="${before}" w:after="${after}" w:line="264" w:lineRule="auto"/>`);
+  }
+  if (p.tabStops?.length) {
+    const tabs = p.tabStops.map((t) => `<w:tab w:val="${t.val}" w:pos="${ptToTwips(t.posPt)}"/>`).join('');
+    pPr.push(`<w:tabs>${tabs}</w:tabs>`);
+  }
 
   // Indentation: never indent centered / right aligned text (the indent would shift the alignment axis)
   const alignedAway = p.alignment === 'center' || p.alignment === 'right';

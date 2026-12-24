@@ -63,7 +63,7 @@ describe('Fixes 1-7 surgical regression suite', () => {
 
   it('Fix 4: joins wrapped long URLs and Base64 hashes without injecting a space', () => {
     const lines = assembleWordLines([
-      span('https://subdomain.example.com/api/v4/tenants/018f6c43/data-pipelines/e', 54, 100, 460),
+      span('https://subdomain.example.com/api/v4/tenants/018f6c43/data-pipelines/e', 54, 100, 482),
       span('xecutions/9876543210/artifacts/download', 54, 114, 240),
     ]);
     const blocks = buildParagraphBlocks(lines, 595, 11);
@@ -217,6 +217,10 @@ describe('Fixes 1-7 surgical regression suite', () => {
 // 12-bug audit regression suite (universal geometry rules - no test strings are special-cased in the engine)
 // ---------------------------------------------------------------------------------------------------------------
 import { normalizeWordFontName, computeFontCondensation, estimateWordWidthPt } from '../layout/fontMetrics';
+import { buildStylesXml } from '../ooxml/stylesBuilder';
+import { buildHeaderFooterXml } from '../ooxml/headerFooterBuilder';
+import { detectHeadersAndFooters } from '../layout/headerFooterDetector';
+import { renderParagraphXml } from '../ooxml/paragraphBuilder';
 
 const PDF25 = fs.existsSync('/mnt/user-data/uploads/test_complex_25pages.pdf')
   ? '/mnt/user-data/uploads/test_complex_25pages.pdf'
@@ -266,6 +270,99 @@ describe('12-bug audit: unit rules', () => {
       sp.push(span('Margin bounds must be strictly respected here', 300, 100 + r * 13, 220));
     }
     expect(reconstructTables(sp, [], [], 11).tables).toHaveLength(0);
+  });
+
+  it('universal invariants: zeroed docDefaults, code-box propagation, cell lookahead, tabs header, atLeast lineRule & eastAsia', () => {
+    const styles = buildStylesXml();
+    expect(styles).toContain('<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>');
+
+    const codeBox: VectorRect = { x: 50, y: 100, w: 480, h: 90, fill: 'F8FAFC', stroke: 'D0D4DA', lineWidth: 1, alpha: 1 };
+    const codeLines = assembleWordLines([
+      span('def fn():', 60, 110, 60),
+      span('# comment line', 60, 124, 90),
+      span('with ctx() as r:', 60, 138, 100),
+      span('x = 1', 72, 152, 40),
+    ]);
+    const codeBlocks = buildParagraphBlocks(codeLines, 595, 11, [], [codeBox]);
+    expect(codeBlocks).toHaveLength(4);
+    expect(codeBlocks.every((b) => b.type === 'paragraph' && b.isCode)).toBe(true);
+
+    // Narrow table cell: wrapped prose merges via first-word lookahead, short stacked lines stay separate
+    const cellWrap = assembleWordLines([
+      span('Memory leak detected in', 10, 100, 105),
+      span('headless rendering pod', 10, 112.5, 100),
+    ]);
+    expect(buildParagraphBlocks(cellWrap, 120, 8.5, [], [], true)).toHaveLength(1);
+    const cellStacked = assembleWordLines([
+      span('Suite 400', 10, 100, 40),
+      span('New York', 10, 112.5, 40),
+    ]);
+    expect(buildParagraphBlocks(cellStacked, 180, 10, [], [], true)).toHaveLength(2);
+
+    // Split left/right header on same baseline -> single <w:tabs> paragraph
+    const p1 = assembleWordLines([span('Left Title', 54, 24, 60), span('Page 1 of 2', 480, 24, 60)]);
+    const p2 = assembleWordLines([span('Left Title', 54, 24, 60), span('Page 2 of 2', 480, 24, 60)]);
+    const hf = detectHeadersAndFooters([p1, p2], [792, 792], [612, 612], true);
+    const hdrXml = buildHeaderFooterXml('hdr', hf.header!, {
+      numIdByRef: new Map(),
+      addHyperlink: () => 'rId1',
+      addImage: () => ({ rId: 'rId2', docPrId: 1 }),
+      fontCondensation: true,
+      mode: 'flow',
+    });
+    expect(hdrXml).toContain('<w:tabs><w:tab w:val="right"');
+    expect(hdrXml).toContain('w:eastAsia=');
+
+    const paraXml = renderParagraphXml(
+      {
+        type: 'paragraph', x: 54, y: 100, w: 400, h: 30, lines: [], text: 'Hello',
+        spans: [span('Hello', 54, 100, 40)], alignment: 'left', spaceBeforePt: 10, spaceAfterPt: 0,
+        lineHeightPt: 15, fontName: 'Arial', fontSize: 11,
+      },
+      { numIdByRef: new Map(), addHyperlink: () => 'rId1', addImage: () => ({ rId: 'rId2', docPrId: 1 }), fontCondensation: false, mode: 'flow' }
+    );
+    expect(paraXml).toContain('w:before="200" w:after="0" w:line="300" w:lineRule="atLeast"');
+
+    // Centered merged table header cell is detected against true cell bounds (cx0..cx1)
+    const centeredCellTbl = reconstructTables(
+      [span('CENTERED HEADER', 220, 105, 160), span('Left cell', 60, 130, 60), span('99.5', 490, 130, 30)],
+      [
+        { x1: 50, y1: 100, x2: 550, y2: 100, isHorizontal: true, isVertical: false, stroke: '000000', lineWidth: 1 },
+        { x1: 50, y1: 122, x2: 550, y2: 122, isHorizontal: true, isVertical: false, stroke: '000000', lineWidth: 1 },
+        { x1: 50, y1: 145, x2: 550, y2: 145, isHorizontal: true, isVertical: false, stroke: '000000', lineWidth: 1 },
+        { x1: 50, y1: 100, x2: 50, y2: 145, isHorizontal: false, isVertical: true, stroke: '000000', lineWidth: 1 },
+        { x1: 300, y1: 122, x2: 300, y2: 145, isHorizontal: false, isVertical: true, stroke: '000000', lineWidth: 1 },
+        { x1: 550, y1: 100, x2: 550, y2: 145, isHorizontal: false, isVertical: true, stroke: '000000', lineWidth: 1 },
+      ],
+      [],
+      11
+    ).tables[0];
+    const hdrCellPara = centeredCellTbl.rows[0].cells[0].blocks[0];
+    expect(hdrCellPara.type === 'paragraph' && hdrCellPara.alignment).toBe('center');
+
+    // Unbroken-token line-join: narrow slash phrase inserts space; edge-hitting URL & Base64 omit space
+    const slashCell = assembleWordLines([
+      span('A/B/C', 10, 100, 50),
+      span('next words', 10, 113, 55),
+    ]);
+    const slashOut = buildParagraphBlocks(slashCell, 82, 10, [], [], true);
+    expect(slashOut[0].type === 'paragraph' && slashOut[0].text).toBe('A/B/C next words');
+
+    const urlLines = assembleWordLines([
+      span('https://example.org/api/v4/tenants/018f6c43/data-pipelines/e', 54, 100, 502),
+      span('xecutions/9876543210-abcdef and more', 54, 114, 240),
+    ]);
+    const urlOut = buildParagraphBlocks(urlLines, 612, 10, [], []);
+    expect(urlOut[0].type === 'paragraph' && urlOut[0].text).toContain('data-pipelines/executions/9876543210-abcdef');
+
+    const b64Lines = assembleWordLines([
+      span('MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3f721N9yX0vH2rS8', 54, 100, 503),
+      span('8lK0jM2nB4vC6xZ8lK0jM2nB4vC6xZ', 54, 114, 220),
+    ]);
+    const b64Out = buildParagraphBlocks(b64Lines, 612, 10, [], []);
+    expect(b64Out[0].type === 'paragraph' && b64Out[0].text).toBe(
+      'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3f721N9yX0vH2rS88lK0jM2nB4vC6xZ8lK0jM2nB4vC6xZ'
+    );
   });
 });
 
@@ -332,5 +429,9 @@ describe.skipIf(!REAL)('12-bug audit: real 25-page stress PDF', () => {
   it('no empty page-break paragraphs; pagination uses pageBreakBefore', () => {
     expect(doc).not.toContain('<w:r><w:br w:type="page"/></w:r>');
     expect(doc).toContain('<w:pageBreakBefore/>');
+  });
+  it('Section 06 outline items preserve vertical spacing across horizontalCut bands', () => {
+    const s6 = doc.slice(doc.indexOf('Section 06:'), doc.indexOf('Section 07:'));
+    expect(s6).toMatch(/w:before="(?:1[6-9]\d|2\d\d)"/);
   });
 });

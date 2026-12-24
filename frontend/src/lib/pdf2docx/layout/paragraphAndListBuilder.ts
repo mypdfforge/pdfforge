@@ -11,12 +11,13 @@ import type {
   WordLine,
 } from '../types';
 import { joinWrappedLineText } from '../extractors/pageNormalizer';
+import { estimateWordWidthPt, normalizeWordFontName } from './fontMetrics';
 
 // Removed ✓ and ✗ so table checkmarks/crosses are never stripped as bullets
 const BULLET_CHARS = new Set([...'•●○◦▪■□–—·*-‣⁃➢\uF0B7\uF0A7\uF076']);
 const RTL_RE = /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const MONO_FONT_RE = /courier|consolas|monaco|menlo|fira\s*code|jetbrains|dejavu\s*sans\s*mono|liberation\s*mono|\bmono\b/i;
-const SYNTAX_TOKEN_RE = /(?:^|\s)(?:def|return|import|from|class|const|let|var)\s|[{}]|=>|:=/;
+const SYNTAX_TOKEN_RE = /(?:^|\s)(?:def|return|import|from|class|const|let|var|with|raise)\s|[{}]|=>|:=|^\s*#|\w+\s*=\s*\S/;
 const HIER_PREFIX_RE = /^(\d+(?:\.\d+)+(?:\.[a-zA-Z])?|\d+\.\d+)[.)]?\s+/;
 const BREAK_NEXT_RE = /^(?:\[\d+\]|Q\d+:|A:|\[[ xX]?\]|\([ xX]?\)|[•●○◦▪■□–—·*‣⁃➢]|\d+(?:\.\d+)*[.)]\s+|[A-Z][a-zA-Z\s]{1,24}:\s)/;
 
@@ -200,15 +201,20 @@ function detectAlignment(
   return 'left';
 }
 
-function shouldJoinWithoutSpace(prevText: string, nextText: string, prevFillRatio: number): boolean {
-  if (prevFillRatio < 0.92) return false;
-  const a = prevText.trimEnd();
-  const b = nextText.trimStart();
-  if (!a || !b || /^[A-Z][a-z]+\s/.test(b)) return false;
-  const tail = a.slice(-18);
-  const noSpaceInTail = !/\s/.test(tail);
-  const looksUrlOrHash = /:\/\/|\/api\/|[A-Za-z0-9+/=_-]{20,}/.test(a);
-  return noSpaceInTail && (looksUrlOrHash || /[a-zA-Z0-9/_=-]$/.test(a));
+function shouldJoinWithoutSpace(prev: WordLine, next: WordLine, boxRight: number): boolean {
+  const a = prev.text.trim();
+  const b = next.text.trim();
+  if (!a || !b) return false;
+  // 1. prevLine must have zero internal whitespace
+  if (/\s/.test(a)) return false;
+  // 2. prevLine must physically hit the right container edge (proving character-level wrap)
+  const avgCharW = Math.max(3, prev.w / Math.max(1, a.length));
+  if (boxRight - prev.xEnd > 1.5 * avgCharW) return false;
+  // 3. nextLine must continue an unbroken token
+  const nextNoSpace = !/\s/.test(b);
+  const firstTokLen = (b.split(/\s+/)[0] || '').length;
+  const endsWithSep = /[/=&?\-_.:]$/.test(a);
+  return nextNoSpace || firstTokLen >= 12 || endsWithSep;
 }
 
 export function paragraphFromLines(
@@ -232,13 +238,13 @@ export function paragraphFromLines(
   const marginRight = opts?.marginRight ?? 54;
   const colW = Math.max(80, pageWidth - marginLeft - marginRight);
 
+  const boxRight = opts?.inTableCell ? first.x + pageWidth - 8 : pageWidth - marginRight;
   let text = first.text;
   const mergedSpans = first.spans.map((s) => ({ ...s }));
   for (let i = 1; i < lines.length; i++) {
     const prev = lines[i - 1];
     const next = lines[i];
-    const fillRatio = prev.w / colW;
-    if (shouldJoinWithoutSpace(text, next.text, fillRatio)) {
+    if (shouldJoinWithoutSpace(prev, next, boxRight)) {
       text = text.trimEnd() + next.text.trimStart();
       const nextSpans = next.spans.map((s) => ({ ...s, text: s.text.replace(/^\s+/, '') }));
       mergedSpans.push(...nextSpans);
@@ -313,24 +319,29 @@ export function paragraphFromLines(
     const ends = body.map((l) => l.xEnd);
     return Math.max(...ends) - Math.min(...ends) <= 1.5 && body.every((l) => l.w >= colW * 0.88);
   })();
-  const align =
-    opts?.isCode || list || headingLevel
-      ? list ? 'left' : headingLevel ? detectAlignment(first, pageWidth, marginLeft, marginRight, opts?.inTableCell) : 'left'
-      : !opts?.inTableCell && colW >= 220 && flushRight
-      ? 'both'
-      : detectAlignment(first, pageWidth, marginLeft, marginRight, opts?.inTableCell);
-
   const x = Math.min(...lines.map((l) => l.x));
   const y = Math.min(...lines.map((l) => l.y));
   const xEnd = Math.max(...lines.map((l) => l.xEnd));
   const yEnd = Math.max(...lines.map((l) => l.y + l.h));
+
+  const alignTarget: WordLine = headingLevel && lines.length > 1
+    ? { ...first, x, xEnd, w: Math.max(1, xEnd - x) }
+    : first;
+  const align =
+    opts?.isCode || list || headingLevel
+      ? list ? 'left' : headingLevel ? detectAlignment(alignTarget, pageWidth, marginLeft, marginRight, opts?.inTableCell) : 'left'
+      : !opts?.inTableCell && colW >= 220 && flushRight
+      ? 'both'
+      : detectAlignment(first, pageWidth, marginLeft, marginRight, opts?.inTableCell);
+
   const lineDeltas: number[] = [];
   for (let i = 1; i < lines.length; i++) {
     const d = lines[i].baselineY - lines[i - 1].baselineY;
     if (d >= first.fontSize * 0.9 && d <= first.fontSize * 2.2) lineDeltas.push(d);
   }
+  lineDeltas.sort((a, b) => a - b);
   const lineHeightPt = lineDeltas.length
-    ? Math.round((lineDeltas.reduce((a, b) => a + b, 0) / lineDeltas.length) * 10) / 10
+    ? Math.round(lineDeltas[Math.floor(lineDeltas.length / 2)] * 10) / 10
     : undefined;
 
   return {
@@ -345,7 +356,7 @@ export function paragraphFromLines(
     headingLevel,
     alignment: align,
     spaceBeforePt: opts?.spaceBeforePt ?? 0,
-    spaceAfterPt: opts?.spaceAfterPt ?? (opts?.isCode ? 1 : headingLevel ? 6 : 4),
+    spaceAfterPt: opts?.spaceAfterPt ?? 0,
     lineHeightPt,
     bottomBorder: opts?.bottomBorder ?? null,
     list,
@@ -424,20 +435,42 @@ export function buildParagraphBlocks(
   inTableCell = false
 ): DocBlock[] {
   if (!lines.length) return [];
-  const marginLeft = Math.min(...lines.map((l) => l.x));
-  const marginRight = Math.max(24, pageWidth - Math.max(...lines.map((l) => l.xEnd)));
+  const rawLeft = Math.min(...lines.map((l) => l.x));
+  const rawRight = Math.max(24, pageWidth - Math.max(...lines.map((l) => l.xEnd)));
+  const marginLeft = !inTableCell && pageWidth >= 400 ? Math.min(54, rawLeft) : rawLeft;
+  const marginRight = !inTableCell && pageWidth >= 400 ? Math.min(54, rawRight) : rawRight;
   const medH = [...lines].map((l) => l.h || l.fontSize).sort((a, b) => a - b)[Math.floor(lines.length / 2)] || 12;
+
+  // Propagate isCode across every line inside shaded/bordered code containers
+  const lineBoxes = lines.map((l) => findEnclosingBox([l], pageWidth, containers));
+  const boxCounts = new Map<VectorRect, { total: number; code: number }>();
+  lines.forEach((l, idx) => {
+    const b = lineBoxes[idx];
+    if (!b) return;
+    const c = boxCounts.get(b) || { total: 0, code: 0 };
+    c.total++;
+    if (isMonospaceLine(l, true)) c.code++;
+    boxCounts.set(b, c);
+  });
+  const codeBoxes = new Set<VectorRect>();
+  for (const [b, c] of boxCounts) {
+    if (c.code >= 2 || (c.total > 0 && c.code / c.total >= 0.35)) codeBoxes.add(b);
+  }
+  const isCodeAt = (idx: number) => {
+    const b = lineBoxes[idx];
+    return (b ? codeBoxes.has(b) : false) || isMonospaceLine(lines[idx], !!b);
+  };
 
   const rawGroups: Array<{ lines: WordLine[]; isCode: boolean; box: VectorRect | null }> = [];
   let curGroup: WordLine[] = [lines[0]];
-  let curBox = findEnclosingBox([lines[0]], pageWidth, containers);
-  let curCode = isMonospaceLine(lines[0], !!curBox);
+  let curBox = lineBoxes[0];
+  let curCode = isCodeAt(0);
 
   for (let i = 1; i < lines.length; i++) {
     const prev = curGroup[curGroup.length - 1];
     const next = lines[i];
-    const nextBox = findEnclosingBox([next], pageWidth, containers);
-    const nextCode = isMonospaceLine(next, !!nextBox);
+    const nextBox = lineBoxes[i];
+    const nextCode = isCodeAt(i);
 
     if (curCode || nextCode) {
       // NEVER merge code lines
@@ -457,13 +490,15 @@ export function buildParagraphBlocks(
     const sameBox = curBox === nextBox;
     const leadingOk = curBox
       ? dy >= -2 && dy <= Math.max(medH * 1.1, 14)
-      : dy >= -2 && dy <= Math.max(medH * 0.75, 10) && (prev.h + dy) <= medH * 1.45;
+      : dy >= -2 && dy <= Math.max(medH * 0.85, 11) && (prev.h + dy) <= medH * 1.65;
     const nextBreaks = BREAK_NEXT_RE.test(next.text.trim()) || HIER_PREFIX_RE.test(next.text.trim());
     const prevIsList = !!parseStrictListMarker(prev.text, Math.max(0, prev.x - boxLeft)) || HIER_PREFIX_RE.test(prev.text);
     const prevFillRatio = (prev.xEnd - boxLeft) / boxW;
-    // Inside a table cell the cell width (not the text extent) bounds the wrap, so the fill-ratio test is meaningless:
-    // consecutive lines with normal leading in one cell are one wrapped paragraph.
-    const minFill = inTableCell ? 0 : curBox ? 0.52 : 0.82;
+    const firstWord = next.text.trim().split(/\s+/)[0] || '';
+    const firstWordW = estimateWordWidthPt(firstWord, normalizeWordFontName(next.fontName), next.fontSize, next.bold);
+    const cellRight = inTableCell ? boxLeft + pageWidth - 6 : boxRight;
+    const cellLookaheadOk = inTableCell && (prev.xEnd + next.fontSize * 0.28 + firstWordW >= cellRight - 8 || prevFillRatio >= 0.55);
+    const minFill = curBox ? 0.52 : 0.82;
     const hangingReturn = prevIsList && next.x < prev.x - 4;
     const xOk = Math.abs(prev.x - next.x) <= 24 || hangingReturn;
     // Display titles that wrap (centered / large / bold) are one heading, regardless of how full line 1 is
@@ -472,7 +507,7 @@ export function buildParagraphBlocks(
     const titleWrap = bigTitle && sameSize && sameBox && dy >= -2 && dy <= prev.fontSize * 0.6 &&
       (Math.abs(prev.x - next.x) <= 6 || Math.abs(prevCx - nextCx) <= 8) && !curCode && !nextBreaks;
 
-    if (titleWrap || (sameBox && sameSize && leadingOk && !nextBreaks && !(prevIsList && !hangingReturn && prevFillRatio < 0.78 && next.x <= prev.x + 2) && (prevFillRatio >= minFill || hangingReturn) && xOk)) {
+    if (titleWrap || (sameBox && sameSize && leadingOk && !nextBreaks && !(prevIsList && !hangingReturn && prevFillRatio < 0.78 && next.x <= prev.x + 2) && (inTableCell ? cellLookaheadOk : prevFillRatio >= minFill || hangingReturn) && xOk)) {
       curGroup.push(next);
     } else {
       rawGroups.push({ lines: curGroup, isCode: false, box: curBox });
@@ -487,13 +522,16 @@ export function buildParagraphBlocks(
     ? new Array<string | null>(rawGroups.length).fill(null)
     : assignSequentialNumberedLists(rawGroups.map((g) => g.lines), marginLeft);
 
-  const codeLeftX = Math.min(...rawGroups.filter((g) => g.isCode).map((g) => g.lines[0].x), marginLeft);
+  const codeXs = rawGroups.filter((g) => g.isCode).map((g) => g.lines[0].x);
+  const codeLeftX = codeXs.length ? Math.min(...codeXs) : marginLeft;
 
   const paras = rawGroups.map((g, idx) => {
     const first = g.lines[0];
     const last = g.lines[g.lines.length - 1];
     const prevLast = idx > 0 ? rawGroups[idx - 1].lines[rawGroups[idx - 1].lines.length - 1] : null;
-    const gap = prevLast ? Math.max(0, first.y - (prevLast.y + prevLast.h)) : 0;
+    const gap = prevLast
+      ? Math.max(0, (first.baselineY - prevLast.baselineY) - prevLast.fontSize * 1.15)
+      : 0;
     const div = dividers.find((d) => d.y1 >= last.y + last.h - 2 && d.y1 <= last.y + last.h + 12);
     const effLeft = g.box ? g.box.x + 6 : marginLeft;
     const effRight = g.box ? 6 : marginRight;

@@ -65,7 +65,16 @@ export function solveReadingOrderAndColumns(
 
     const h = horizontalCut(band, containers);
     if (h) {
-      return [...solveBand(h[0], depth + 1), ...solveBand(h[1], depth + 1)];
+      const [topBand, botBand] = h;
+      const topBlocks = solveBand(topBand, depth + 1);
+      const botBlocks = solveBand(botBand, depth + 1);
+      const topLast = [...topBand].sort((a, b) => a.baselineY - b.baselineY).pop();
+      const botFirst = [...botBand].sort((a, b) => a.baselineY - b.baselineY)[0];
+      if (topLast && botFirst && botBlocks.length && botBlocks[0].type === 'paragraph' && !botBlocks[0].spaceBeforePt) {
+        const gapPt = Math.max(0, Math.round((botFirst.baselineY - topLast.baselineY) - topLast.fontSize * 1.15));
+        if (gapPt > 0) botBlocks[0].spaceBeforePt = Math.min(36, gapPt);
+      }
+      return [...topBlocks, ...botBlocks];
     }
 
     const v = verticalGutterCut(band);

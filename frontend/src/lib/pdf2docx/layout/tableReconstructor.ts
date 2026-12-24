@@ -179,13 +179,14 @@ export function reconstructTables(
 
         const cellLines = assembleWordLines(cellSpans);
         const cellBlocks = buildParagraphBlocks(cellLines, cx1 - cx0, bodySize, [], [], true);
-        if (cellSpans.length > 0) {
-          const minSX = Math.min(...cellSpans.map((sp) => sp.x));
-          const maxSX = Math.max(...cellSpans.map((sp) => sp.x + sp.w));
-          if (cx1 - maxSX <= 14 && minSX - cx0 > 14) {
-            for (const cb of cellBlocks) {
-              if (cb.type === 'paragraph') cb.alignment = 'right';
-            }
+        const cellMid = (cx0 + cx1) / 2;
+        for (const cb of cellBlocks) {
+          if (cb.type !== 'paragraph') continue;
+          const cbEnd = cb.x + cb.w;
+          if (cb.x - cx0 > 12 && cx1 - cbEnd > 12 && Math.abs((cb.x + cbEnd) / 2 - cellMid) <= 10) {
+            cb.alignment = 'center';
+          } else if (cx1 - cbEnd <= 14 && cb.x - cx0 > 14) {
+            cb.alignment = 'right';
           }
         }
         const fillRect = containers.find(

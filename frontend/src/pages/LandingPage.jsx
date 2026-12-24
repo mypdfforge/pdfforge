@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { Sun, Moon, Search, Clock, LayoutGrid, List, ShieldCheck, Server } from 'lucide-react'
 import SmartUpload from '../components/SmartUpload'
-import { APP_NAME, TOOLS, CATEGORIES } from '../utils/tools'
+import { APP_NAME, TOOLS, CATEGORIES, searchTools } from '../utils/tools'
 import './landing.css'
 
 export default function LandingPage({ onNavigate, onSearch, onHistory, dark, onToggleTheme }) {
@@ -13,12 +13,10 @@ export default function LandingPage({ onNavigate, onSearch, onHistory, dark, onT
   const hasFiles = uploadedFiles.length > 0
 
   const nBrowser = TOOLS.filter(t => t.runs === 'browser').length
-  const s = q.trim().toLowerCase()
-  const shown = TOOLS.filter(t =>
+  const shown = searchTools(q, TOOLS.filter(t =>
     (cat === 'all' || t.category === cat) &&
-    (!browserOnly || t.runs === 'browser') &&
-    (!s || (t.label + ' ' + t.desc).toLowerCase().includes(s))
-  )
+    (!browserOnly || t.runs === 'browser')
+  ))
 
   return (
     <div className="lp">

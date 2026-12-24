@@ -2,7 +2,7 @@ import React, { useState, useRef, useCallback } from 'react'
 import { Search, LayoutGrid, List, ShieldCheck, Server, Clock, Sparkles, Zap, ArrowUpRight } from 'lucide-react'
 import TopBar from '../components/TopBar'
 import SmartUpload from '../components/SmartUpload'
-import { APP_NAME, TOOLS, CATEGORIES, RUNS_LABEL } from '../utils/tools'
+import { APP_NAME, TOOLS, CATEGORIES, RUNS_LABEL, searchTools } from '../utils/tools'
 
 function ToolCard({ tool, onClick }) {
   const browser = tool.runs === 'browser'
@@ -48,11 +48,9 @@ export default function Dashboard({ onSelectTool, onHistory, onGoHome }) {
   const [list,        setList]        = useState(false)
   const [browserOnly, setBrowserOnly] = useState(false)
 
-  const s = q.trim().toLowerCase()
-  const shown = TOOLS.filter(t =>
+  const shown = searchTools(q, TOOLS.filter(t =>
     (cat === 'all' || t.category === cat) &&
-    (!browserOnly || t.runs === 'browser') &&
-    (!s || (t.label + ' ' + t.desc).toLowerCase().includes(s)))
+    (!browserOnly || t.runs === 'browser')))
   const nBrowser = TOOLS.filter(t => t.runs === 'browser').length
 
   return (
