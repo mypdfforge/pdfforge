@@ -8,6 +8,27 @@ export const ago = (t) => { const s = Math.floor((Date.now() - t) / 1000); if (s
 export const mb = (n) => (n / 1048576).toFixed(n > 1048576 * 10 ? 0 : 1) + ' MB'
 export const canCoverLocked = (reason) => !!reason && /form|pattern|unsupported|invisible|ocr/i.test(reason)
 
+export async function readImageFile(file) {
+  const url = URL.createObjectURL(file)
+  try {
+    const img = await new Promise((res, rej) => {
+      const el = new Image()
+      el.onload = () => res(el)
+      el.onerror = () => rej(new Error('Could not decode this image file.'))
+      el.src = url
+    })
+    const w = img.naturalWidth || 200, h = img.naturalHeight || 200
+    if (file.type === 'image/png' || file.type === 'image/jpeg') {
+      return { mime: file.type, bytes: new Uint8Array(await file.arrayBuffer()), w, h }
+    }
+    const cv = document.createElement('canvas')
+    cv.width = w; cv.height = h
+    cv.getContext('2d').drawImage(img, 0, 0, w, h)
+    const blob = await new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('Could not convert image to PNG.'))), 'image/png'))
+    return { mime: 'image/png', bytes: new Uint8Array(await blob.arrayBuffer()), w, h }
+  } finally { URL.revokeObjectURL(url) }
+}
+
 const med = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0 }
 
 /** Dominant interior background and top-contrast ink colour, sampled inside rect (falls back to perimeter if needed). */

@@ -6,6 +6,7 @@ import { readContent, readFonts, metricsFor, toBytes } from './pdflibInfo.ts'
 import { standardName, isStandardFamily, fallbackFamily, loadFontBytes } from './fonts.ts'
 import type { FontInfo, Family } from './fonts.ts'
 import type { Plan, PlanPage, Draw, BuildReport } from './types.ts'
+import { rotOrigin } from './plan.ts'
 
 export type EngineCode = 'encrypted' | 'corrupt' | 'too-large' | 'cancelled'
 export class EngineError extends Error { code: EngineCode; constructor(code: EngineCode, msg: string) { super(msg); this.code = code } }
@@ -79,6 +80,9 @@ export class PdfEngine {
       }))
     }
     const out: any[] = []
+    const embeddedImages = new Map<string, any>()
+    const srcCopies = new Map<number, any>()
+    let xobjSeq = 0
     for (let k = 0; k < indices.length; k++) {
       if (opts.isCancelled?.()) throw new EngineError('cancelled', 'Cancelled')
       const pp = plan.pages[indices[k]]
@@ -87,6 +91,62 @@ export class PdfEngine {
         if (pp.src !== null) { ;[page] = await doc.copyPages(this.src, [pp.src]); doc.addPage(page) } else page = doc.addPage([pp.w, pp.h])
       } else page = pp.src !== null ? doc.getPage(pp.src) : doc.addPage([pp.w, pp.h])
       this.applyPage(doc, page, pp, getFont, sets, warnings)
+      for (const d of pp.draws) {
+        if (d.kind === 'image') {
+          let img = embeddedImages.get(d.assetId)
+          if (!img) {
+            img = d.mime === 'image/png' ? await doc.embedPng(d.bytes) : await doc.embedJpg(d.bytes)
+            embeddedImages.set(d.assetId, img)
+          }
+          const deg = d.rotate ?? 0
+          if (deg) {
+            const { ex, ey } = rotOrigin(d.x, d.y, d.w, d.h, deg)
+            page.drawImage(img, { x: ex, y: ey, width: d.w, height: d.h, rotate: L.degrees(-deg) })
+          } else {
+            page.drawImage(img, { x: d.x, y: d.y, width: d.w, height: d.h })
+          }
+        } else if (d.kind === 'xobject') {
+          const N = (s: string) => L.PDFName.of(s)
+          let srcPg = preview ? srcCopies.get(d.srcPage) : doc.getPage(d.srcPage)
+          if (!srcPg) { srcPg = (await doc.copyPages(this.src, [d.srcPage]))[0]; srcCopies.set(d.srcPage, srcPg) }
+          let resName = d.name
+          if (!resName) {
+            const raw = readContent(L, this.src, this.src.getPage(d.srcPage))
+            const ins = raw ? parseContent(raw)[d.opIdx] : null
+            if (ins?.args?.[0]) resName = raw!.slice(ins.args[0].s, ins.args[0].e).replace(/^\//, '')
+          }
+          const srcRes = srcPg.node.Resources?.()
+          const srcXobjs = srcRes?.lookupMaybe?.(N('XObject'), L.PDFDict) ?? srcRes?.get?.(N('XObject'))
+          const xobjDict = srcXobjs instanceof L.PDFDict ? srcXobjs : srcXobjs ? doc.context.lookupMaybe(srcXobjs, L.PDFDict) : null
+          const ref = resName && xobjDict ? xobjDict.get(N(resName)) : null
+          if (ref) {
+            let destRes = page.node.Resources?.()
+            if (!destRes) { destRes = doc.context.obj({}); page.node.set(N('Resources'), destRes) }
+            let destXobj = destRes.lookupMaybe?.(N('XObject'), L.PDFDict)
+            if (!destXobj) { destXobj = doc.context.obj({}); destRes.set(N('XObject'), destXobj) }
+            const key = `Moved_${xobjSeq++}_${resName}`
+            destXobj.set(N(key), ref)
+            const obj = doc.context.lookup(ref)
+            const subtype = obj?.dict?.lookup?.(N('Subtype'))
+            const deg = d.rotate ?? 0
+            let a = d.w, b = 0, c = 0, dd = d.h, e = d.x, f = d.y
+            if (subtype === N('Form')) {
+              const bb = obj.dict.lookupMaybe?.(N('BBox'), L.PDFArray)
+              const x0 = bb?.get?.(0)?.asNumber?.() ?? 0, y0 = bb?.get?.(1)?.asNumber?.() ?? 0
+              const x1 = bb?.get?.(2)?.asNumber?.() ?? 1, y1 = bb?.get?.(3)?.asNumber?.() ?? 1
+              const bw = Math.max(1e-3, Math.abs(x1 - x0)), bh = Math.max(1e-3, Math.abs(y1 - y0))
+              a = d.w / bw; dd = d.h / bh; e = d.x - x0 * a; f = d.y - y0 * dd
+            } else if (deg) {
+              const r = rotOrigin(d.x, d.y, d.w, d.h, deg)
+              a = r.cos * d.w; b = r.sin * d.w; c = -r.sin * d.h; dd = r.cos * d.h; e = r.ex; f = r.ey
+            }
+            const stream = doc.context.register(doc.context.flateStream(toBytes(`q ${f3(a)} ${f3(b)} ${f3(c)} ${f3(dd)} ${f3(e)} ${f3(f)} cm /${key} Do Q\n`)))
+            const cur = page.node.Contents()
+            const arr = cur ? (cur instanceof L.PDFArray ? cur.asArray() : [page.node.get(N('Contents'))]) : []
+            page.node.set(N('Contents'), doc.context.obj([...arr, stream]))
+          }
+        }
+      }
       out.push(page)
       opts.onProgress?.(k + 1, indices.length)
       if (k % 10 === 9) await new Promise((r) => setTimeout(r, 0)) // let the thread breathe on big documents
@@ -117,6 +177,7 @@ export class PdfEngine {
   }
 
   private drawOps(page: any, d: Draw, getFont: (n: string) => any, sets: Map<string, Set<number>>, keys: Map<string, any>, warnings: string[]) {
+    if (d.kind === 'image' || d.kind === 'xobject') return ''
     if (d.kind === 'rect') return `q ${rgb(d.color)} ${f3(d.x)} ${f3(d.y)} ${f3(d.w)} ${f3(d.h)} re f Q\n`
     const name = standardName(d.family, d.bold, d.italic)
     const font = getFont(name)

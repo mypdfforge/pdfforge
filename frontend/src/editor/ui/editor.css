@@ -29,9 +29,12 @@
 .pe-thumb span { position:absolute; bottom:4px; right:6px; font-size:10px; background:var(--bg2); border-radius:4px; padding:0 4px; color:var(--text2); }
 .pe-canvas { overflow:auto; padding:20px 16px 80px; background:var(--bg3); display:flex; flex-direction:column; align-items:center; gap:16px; position:relative; }
 .pe-page { position:relative; background:var(--paper); box-shadow:var(--shadow-page); flex:none; }
+.pe-page:has(.pe-ov.dragging) { z-index:10; }
+.pe-ov.dragging { z-index:20 !important; border-style:dashed !important; background:rgba(14, 165, 233, 0.06) !important; box-shadow:none !important; }
+.pe-drag-src { position:absolute; z-index:2; pointer-events:none; background:rgba(255, 255, 255, 0.72); border:1px dashed rgba(100, 116, 139, 0.5); border-radius:2px; box-sizing:border-box; }
 .pe-page canvas { display:block; position:absolute; inset:0; width:100%; height:100%; }
 .pe-page.added::after { content:'New page'; position:absolute; top:-18px; left:0; font-size:11px; color:var(--text3); }
-.pe-ov { position:absolute; border:1px solid transparent; border-radius:2px; cursor:text; box-sizing:border-box; }
+.pe-ov { position:absolute; z-index:2; border:1px solid transparent; border-radius:2px; cursor:text; box-sizing:border-box; }
 .pe-ov:hover { border-color:var(--brand); background:var(--tint-brand); }
 .pe-ov.sel { border:2px solid var(--brand); background:var(--tint-brand); }
 .pe-ov.chg { border-bottom:2px solid var(--green); }
@@ -39,7 +42,21 @@
 .pe-ov.lock { cursor:not-allowed; }
 .pe-ov.lock:hover { border:1px dashed var(--text3); background:var(--tint-muted); }
 .pe-ov.paint { cursor:copy; }
-.pe-page.tool-add { cursor:crosshair; }
+.pe-page.tool-add, .pe-page.tool-redact, .pe-page.tool-table { cursor:crosshair; }
+.pe-page.tool-add .pe-ov.table, .pe-page.tool-add .pe-ov.pdfimg, .pe-page.tool-add .pe-ov.img, .pe-page.tool-add .pe-ov.redact { pointer-events:none; }
+.pe-ov.redact { cursor:pointer; z-index:3; }
+.pe-ov.redact.sel { cursor:move; border:2px solid var(--red); background:rgba(239, 68, 68, 0.14); }
+.pe-ov.img, .pe-ov.pdfimg { cursor:pointer; z-index:1; border:1px solid transparent; border-radius:3px; transition:box-shadow .12s, border-color .12s; }
+.pe-ov.img { cursor:move; z-index:3; }
+.pe-ov.img:hover, .pe-ov.pdfimg:hover { border-color:#0ea5e9; box-shadow:0 0 0 2px rgba(14, 165, 233, 0.25), 0 0 12px rgba(14, 165, 233, 0.5); background:rgba(14, 165, 233, 0.06); }
+.pe-ov.img.sel, .pe-ov.pdfimg.sel { border:2px solid #0ea5e9; box-shadow:0 0 0 2px rgba(14, 165, 233, 0.3), 0 0 14px rgba(14, 165, 233, 0.55); background:rgba(14, 165, 233, 0.08); }
+.pe-ov.img:hover::after, .pe-ov.img.sel::after, .pe-ov.pdfimg:hover::after, .pe-ov.pdfimg.sel::after { content:'Image'; position:absolute; top:-18px; left:0; font-size:10px; font-weight:700; line-height:1; padding:3px 6px; border-radius:4px; background:#0284c7; color:#fff; pointer-events:none; box-shadow:0 2px 6px rgba(0,0,0,.25); }
+.pe-ov.table { cursor:pointer; z-index:1; border:1px solid transparent; border-radius:4px; transition:box-shadow .12s, border-color .12s; }
+.pe-ov.table:hover { border:2px solid #10b981; box-shadow:0 0 0 2px rgba(16, 185, 129, 0.25), 0 0 12px rgba(16, 185, 129, 0.5); background:rgba(16, 185, 129, 0.04); }
+.pe-ov.table.sel { cursor:move; border:2px solid #10b981; box-shadow:0 0 0 2px rgba(16, 185, 129, 0.3), 0 0 14px rgba(16, 185, 129, 0.55); background:rgba(16, 185, 129, 0.05); }
+.pe-ov.table:hover::after, .pe-ov.table.sel::after { content:'Table'; position:absolute; top:-18px; left:0; font-size:10px; font-weight:700; line-height:1; padding:3px 6px; border-radius:4px; background:#059669; color:#fff; pointer-events:none; box-shadow:0 2px 6px rgba(0,0,0,.25); }
+.pe-resize-handle { position:absolute; right:-5px; bottom:-5px; width:10px; height:10px; background:#0284c7; border:2px solid #fff; border-radius:2px; cursor:nwse-resize; }
+.pe-marquee { position:absolute; z-index:4; border:2px dashed var(--red); background:rgba(0, 0, 0, 0.35); pointer-events:none; }
 .pe-edit { position:absolute; z-index:5; background:var(--paper); border:2px solid var(--brand); border-radius:3px; resize:none; overflow:hidden; padding:0 1px !important; margin:0; box-shadow:var(--shadow-page); white-space:pre; outline:none; box-sizing:border-box; }
 .pe-edit::selection, .pe-edit *::selection { background:rgba(59, 130, 246, 0.32); }
 .pe-edit.wrap { white-space:pre-wrap; }

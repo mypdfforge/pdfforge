@@ -30,13 +30,13 @@ export function scanObjects(toks: Tok[], doc: DocState, page: number, idxOf: (t:
     const [x1, y1] = apply(ctm, x, y), [x2, y2] = apply(ctm, x + w, y + h)
     return { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) }
   }
-  const emit = (kind: FlowObject['kind'], r: Rect, idxs: number[], color: RGB) => {
+  const emit = (kind: FlowObject['kind'], r: Rect, idxs: number[], color: RGB, xobjName?: string) => {
     if (r.w < 0.2 || r.h < 0.2) return
     const from = idxs[0], to = idxs[idxs.length - 1]
     out.push({
       id: `o${page}_${from}`, page, kind, rect: r, ops: idxs, color,
       flow: 'inline', anchorId: null, keepTogetherId: null,
-      translatable: translatableRange(toks, from, to), locked: null
+      translatable: translatableRange(toks, from, to), locked: null, ...(xobjName ? { xobjName } : {})
     })
   }
 
@@ -57,7 +57,8 @@ export function scanObjects(toks: Tok[], doc: DocState, page: number, idxOf: (t:
       case 'l': path.push([n(t,0), n(t,1)]); ops.push(i); break
       case 'Do': {                                            // image / form XObject
         const r = box(0, 0, 1, 1)                             // unit square under current CTM
-        emit('image', r, [...ops, i], fill); ops = []; break
+        const xobjName = String(t.args[0] ?? '').replace(/^\//, '')
+        emit('image', r, [...ops, i], fill, xobjName); ops = []; break
       }
       case 'f': case 'f*': case 'S': case 's': case 'B': {
         const col = t.op === 'S' || t.op === 's' ? stroke : fill

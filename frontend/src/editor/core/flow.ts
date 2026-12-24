@@ -110,7 +110,7 @@ export function findFlowLanes(els: TextElement[], pm: PageModel): { lanes: Array
 
 function tableCellIds(doc: DocState, page: number): Set<string> {
   const s = new Set<string>()
-  for (const t of doc.tables ?? []) if (t.page === page) for (const c of t.cells) c.elIds.forEach((i) => s.add(i))
+  for (const t of doc.tables ?? []) if (!t.deleted && t.page === page) for (const c of t.cells) c.elIds.forEach((i) => s.add(i))
   return s
 }
 
@@ -118,7 +118,7 @@ function tableCellIds(doc: DocState, page: number): Set<string> {
  *  so every column of a row moves together and its own column gaps never become lanes. */
 function assignTableLanes(doc: DocState, page: number, lanes: Array<{ x0: number; x1: number }>, laneOf: Map<string, number>) {
   for (const t of doc.tables ?? []) {
-    if (t.page !== page) continue
+    if (t.deleted || t.page !== page) continue
     let best = -1, ov = 0
     lanes.forEach((l, i) => { const o = Math.min(l.x1, t.rect.x + t.rect.w) - Math.max(l.x0, t.rect.x); if (o > ov) { ov = o; best = i } })
     const lane = best >= 0 && ov >= 0.6 * t.rect.w ? best : -1
@@ -192,6 +192,7 @@ type Row = {
   keepWithNext: boolean
   group: number; groupLast: boolean
   tableId?: string | null
+  tableRow?: number
   keepTogetherId?: string | null
   pinnedFurniture?: boolean
   object?: FlowObject | null
@@ -224,7 +225,7 @@ function markFurniture(rows: Row[], pm: PageModel) {
 function buildRows(doc: DocState, pm: PageModel, laneOf: Map<string, number>, keyOf: (li: number) => number, tableElMap?: Map<string, TableRegion>): Row[] {
   const els = doc.order.map((id) => doc.els[id]).filter((e) => e.page === pm.index && !e.pinned && (!e.locked || e.created))
   const rows: Row[] = []
-  const isTableCell = (id: string) => doc.tables?.some((t) => t.page === pm.index && t.cells.some((c) => c.elIds.includes(id)))
+  const isTableCell = (id: string) => doc.tables?.some((t) => !t.deleted && t.page === pm.index && t.cells.some((c) => c.elIds.includes(id)))
 
   for (const e of [...els].sort((a, b) => b.origBaseline - a.origBaseline || a.origX - b.origX)) {
     const lane = keyOf(laneOf.get(e.id) ?? -1)
@@ -249,13 +250,14 @@ function buildRows(doc: DocState, pm: PageModel, laneOf: Map<string, number>, ke
 
     if (r) { if (!e.deleted) r.followers.push(e) }
     else {
-      const t = doc.tables?.find((tbl) => tbl.page === pm.index && tbl.cells.some((c) => c.elIds.includes(e.id)))
+      const t = doc.tables?.find((tbl) => !tbl.deleted && tbl.page === pm.index && tbl.cells.some((c) => c.elIds.includes(e.id)))
       const tableId = t ? t.id : (tableElMap?.has(e.id) ? `tr_${pm.index}_${Math.round(tableElMap.get(e.id)!.top)}` : null)
+      const tableRow = t ? t.cells.find((c) => c.elIds.includes(e.id))?.r : undefined
       rows.push({
         anchor: e, followers: [], lane, page: pm.index,
         origTop: e.origBox.y + e.origBox.h, origBottom: e.origBox.y,
         deleted: e.deleted, keepWithNext: false, group: -1, groupLast: false,
-        tableId,
+        tableId, tableRow,
         keepTogetherId: tableId,
         pinnedFurniture: false,
         object: null,
@@ -267,7 +269,7 @@ function buildRows(doc: DocState, pm: PageModel, laneOf: Map<string, number>, ke
 
   // Part B4: push one Row per inline object
   const tRules = tableRuleSet(doc, pm.index)   // table borders are redrawn by the table, not flowed as loose rows
-  for (const o of (doc.objects ?? []).filter((x) => x.page === pm.index && x.flow === 'inline' && !x.locked && !isTableRule(x, tRules))) {
+  for (const o of (doc.objects ?? []).filter((x) => x.page === pm.index && x.flow === 'inline' && !x.locked && !isTableRule(x, tRules) && !doc.objectRects?.[x.id])) {
     rows.push({
       anchor: null,
       object: o,
@@ -325,7 +327,7 @@ type PlacedRow = {
 }
 type LaneState = {
   flowPage: number; cursor: number | null; carried: boolean
-  prevOrigBottom: number | null; prevOrigPage: number
+  prevOrigBottom: number | null; prevOrigPage: number; prevRow?: Row | null
   medianGap: number; placed: PlacedRow[]   // rows on the current flow page (widow/orphan backoff)
 }
 
@@ -378,6 +380,8 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
   // Strict identity fast-path: if no element has been edited and no squeeze applied,
   // return exact original layout immediately. Zero extra pages, zero drift, zero lag.
   const anyChanged = doc.order.some((id) => isChanged(doc.els[id]))
+    || Object.keys(doc.objectRects ?? {}).length > 0
+    || (doc.tables ?? []).some((t) => t.dirty || t.created || t.deleted)
   if (!sq && !anyChanged) {
     for (const pm of doc.pages) {
       const els = doc.order.map((id) => doc.els[id]).filter((e) => e.page === pm.index)
@@ -419,13 +423,16 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
       for (const eid of tr.elementIds) tableElMap.set(eid, tr)
     }
   }
+  const pageLaneKeys = new Map<number, number[]>()
   for (const pm of doc.pages) {
     const els = doc.order.map((id) => doc.els[id]).filter((e) => e.page === pm.index && !e.pinned)
     const tIds = tableCellIds(doc, pm.index)
     const { lanes, laneOf } = findFlowLanes(tIds.size ? els.filter((e) => !tIds.has(e.id)) : els, pm)
     assignTableLanes(doc, pm.index, lanes, laneOf)
+    const keyOf = keyOfPage(pm, lanes)
+    pageLaneKeys.set(pm.index, lanes.map((_, i) => keyOf(i)))
     lanes.forEach((l, i) => lanesOut.push({ page: pm.index, index: i, ...l }))
-    allRows.push(...buildRows(doc, pm, laneOf, keyOfPage(pm, lanes), tableElMap))
+    allRows.push(...buildRows(doc, pm, laneOf, keyOf, tableElMap))
   }
   const groupTotals = annotate(allRows, body)
   for (const r of allRows) {
@@ -434,14 +441,26 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
       groupHeight.set(r.keepTogetherId, (groupHeight.get(r.keepTogetherId) ?? 0) + h)
     }
   }
+  const tableOrigBot = new Map<string, number>()
   for (const t of doc.tables ?? []) {
+    if (t.deleted) continue
+    if (t.origBottom !== undefined) tableOrigBot.set(t.id, t.origBottom)
+    else if (t.dirty && !t.created) {
+      const origYs = t.cells.flatMap((c) => c.elIds).map((id) => doc.els[id]).filter((e) => e && !e.created && !e.deleted).map((e) => e.origBox.y)
+      if (origYs.length) tableOrigBot.set(t.id, Math.min(...origYs) - t.padY)
+    }
     const pl = layoutTable(t, doc, m, 0)
     groupHeight.set(t.id, pl.height)
     const headerElIds = new Set(t.cells.filter((c) => c.r < t.headerRows).flatMap((c) => c.elIds))
     const hRows = allRows.filter((r) => r.anchor && headerElIds.has(r.anchor.id))
     if (hRows.length) tableHeaders.set(t.id, hRows)
   }
-  allRows.sort((a, b) => a.page - b.page || b.origTop - a.origTop)
+  // Keep rows of an expanded table contiguous and above elements that originally sat below the table.
+  const sortTopOf = (r: Row) => {
+    const ob = r.tableId ? tableOrigBot.get(r.tableId) : undefined
+    return ob !== undefined && r.origTop < ob + 0.5 ? ob + 0.5 - (r.tableRow ?? 0) * 0.001 : r.origTop
+  }
+  allRows.sort((a, b) => a.page - b.page || sortTopOf(b) - sortTopOf(a))
 
   const states = new Map<number, LaneState>()
   const stateOf = (lane: number, firstPage: number): LaneState => {
@@ -450,10 +469,15 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
       const gaps: number[] = []
       const rs = allRows.filter((r) => r.lane === lane && !r.pinnedFurniture)
       for (let i = 1; i < rs.length; i++) if (rs[i].page === rs[i - 1].page) gaps.push(Math.max(0, rs[i - 1].origBottom - rs[i].origTop))
-      st = { flowPage: firstPage, cursor: null, carried: false, prevOrigBottom: null, prevOrigPage: firstPage, medianGap: median(gaps) || 6, placed: [] }
+      st = { flowPage: firstPage, cursor: null, carried: false, prevOrigBottom: null, prevOrigPage: firstPage, prevRow: null, medianGap: median(gaps) || 6, placed: [] }
       states.set(lane, st)
     }
     return st
+  }
+  const blankHeight = (r: Row) => {
+    if (!r.anchor || r.tableId) return 0
+    const n = /^([ \t]*\n)+/.exec(r.anchor.text)?.[0].match(/\n/g)?.length ?? 0
+    return n * r.anchor.style.size * r.anchor.style.lineHeight
   }
   const gapBetween = (prevBottom: number | null, prevPage: number, r: Row, st: LaneState): number => {
     if (prevBottom === null) return 0
@@ -463,6 +487,12 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
       return (isHeading ? body * 1.8 : body * 1.25) * gapK
     }
     const g = prevBottom - r.origTop
+    const bh = blankHeight(r)
+    const visGap = prevBottom - (r.origTop - bh)
+    // When a newly added row (created cell or expanded table) meets content below it, never allow a negative/overlapping gap.
+    if ((st.prevRow?.anchor?.created || (st.prevRow?.tableId && st.prevRow.tableId !== r.tableId && tableOrigBot.has(st.prevRow.tableId))) && visGap < 14) {
+      return (bh > 0 ? 14 - bh : Math.max(st.medianGap, 14)) * gapK
+    }
     return (Number.isFinite(g) ? g : st.medianGap) * gapK   // same page: exact original gap
   }
 
@@ -516,7 +546,8 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
     const rowDy = baseline - a.baseline
 
     const ab = alignBoxOf(a)
-    const fLeft = r.followers.length ? Math.min(...r.followers.map((f) => f.origBox.x)) : Infinity
+    const fRight = r.followers.filter((f) => f.origBox.x >= ab.x - 4)
+    const fLeft = fRight.length ? Math.min(...fRight.map((f) => f.origBox.x)) : Infinity
     const gapBound = Math.max(Math.min(a.origBox.w, fLeft - ab.x), fLeft - ab.x - 4)
     const effW = Math.max(20, Math.min(ab.useBox ? ab.w : a.maxW, gapBound))
     const alignW = Math.max(effW, a.origBox.w)
@@ -682,6 +713,33 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
     }
   }
 
+  const barriers: Array<{ id: string; page: number; x0: number; x1: number; origTop: number; bottom: number }> = []
+  for (const t of doc.tables ?? []) {
+    if ((t.created || t.dirty) && !t.deleted) barriers.push({ id: t.id, page: t.page, x0: t.xs[0], x1: t.xs[t.xs.length - 1], origTop: t.ys[0], bottom: t.ys[t.ys.length - 1] })
+  }
+  const removedBarriers = new Set(doc.removedObjects ?? [])
+  for (const o of doc.objects ?? []) {
+    const nr = !removedBarriers.has(o.id) ? doc.objectRects?.[o.id] : undefined
+    if (nr) {
+      const destPage = doc.objectPages?.[o.id] ?? o.page
+      const movedY = destPage !== o.page || Math.abs((nr.y + nr.h) - (o.rect.y + o.rect.h)) > 2
+      barriers.push({ id: o.id, page: destPage, x0: nr.x, x1: nr.x + nr.w, origTop: movedY ? nr.y + nr.h : o.rect.y + o.rect.h, bottom: nr.y })
+    }
+  }
+  const pushPastBarriers = (r: Row, page: number, top: number): number => {
+    if (!barriers.length || page !== r.page) return top
+    const boxes = r.object ? [r.object.rect] : [r.anchor!, ...r.followers].filter((e) => e && !e.deleted).map((e) => e.origBox)
+    if (!boxes.length) return top
+    const x0 = Math.min(...boxes.map((b) => b.x)), x1 = Math.max(...boxes.map((b) => b.x + b.w))
+    const bh = blankHeight(r)
+    for (const b of barriers) {
+      if (b.page === r.page && b.id !== r.tableId && (r.origTop <= b.origTop + 2 || (r.origBottom <= b.origTop && top > b.bottom - 10)) && x0 < b.x1 && x1 > b.x0) {
+        top = Math.min(top, b.bottom - 10 + bh)
+      }
+    }
+    return top
+  }
+
   for (const r of allRows) {
     // ---- header/footer furniture: stays put, outside every lane ----
     if (r.pinnedFurniture) {
@@ -706,16 +764,18 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
         top = Math.min(top, st.cursor - g)
       }
       if (!isFinite(top) || (!sq && top > r.origTop)) top = r.origTop
+      top = pushPastBarriers(r, page, top)
       const repState = laneStates[0] ?? stateOf(0, page)
+      if (repState.flowPage < page) { repState.flowPage = page; repState.carried = false; repState.cursor = null; repState.placed = [] }
       const last = flowRow(r, repState, top, page)
-      const finalPage = repState.flowPage
-      for (const l of lanesOut.filter((l) => l.page === r.page)) {
-        if (l.index !== undefined) stateOf(l.index, r.page)
+      const finalPage = Math.max(page, repState.flowPage)
+      for (const lk of pageLaneKeys.get(r.page) ?? []) {
+        stateOf(lk, r.page)
       }
       for (const [, st] of states) {
         if (st.flowPage < finalPage) { st.flowPage = finalPage; st.carried = true; st.cursor = last.bottom; st.placed = [] }
         else if (st.flowPage === finalPage) st.cursor = Math.min(st.cursor ?? Infinity, last.bottom)
-        st.prevOrigBottom = r.origBottom; st.prevOrigPage = r.page
+        st.prevOrigBottom = r.origBottom; st.prevOrigPage = r.page; st.prevRow = r
       }
       if (r.deleted) continue
       continue
@@ -744,12 +804,13 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
 
     // FIX 1c: gap computed with the OLD page. cursor === null ⇒ gap 0 ⇒ exact identity.
     const gap = st.cursor === null ? 0 : gapBetween(st.prevOrigBottom, prevOrigPage, r, st)
-    const top = st.cursor === null ? r.origTop : st.cursor - gap
+    const top = pushPastBarriers(r, st.flowPage, st.cursor === null ? r.origTop : st.cursor - gap)
 
     const last = flowRow(r, st, top, st.flowPage)
     if (!r.deleted) st.cursor = last.bottom
     st.prevOrigBottom = r.origBottom
     st.prevOrigPage = r.page          // updated AFTER gap + placement, never before
+    st.prevRow = r
   }
 
   // ---- output page boxes + obstacle warnings ----
@@ -771,6 +832,7 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
 
   // Table cells that are not flow rows (locked text) travel with their row, so text and grid stay in lockstep.
   for (const t of doc.tables ?? []) {
+    if (t.deleted) continue
     for (let r = 0; r < t.ys.length - 1; r++) {
       const ids = t.cells.filter((c) => c.r === r).flatMap((c) => c.elIds).filter((id) => doc.els[id] && !doc.els[id].deleted)
       const ref = ids.map((id) => shifts.get(id)).find((s) => s && !doc.els[ids.find((i) => shifts.get(i) === s)!].locked)
@@ -786,7 +848,7 @@ export function cascadeVerticalShift(doc: DocState, m: Measurer): CascadeResult 
 
   // Anchored objects: copy dy and page from their anchor text element
   for (const o of flowObjects) {
-    if (o.flow === 'anchored' && o.anchorId) {
+    if (o.flow === 'anchored' && o.anchorId && !doc.objectRects?.[o.id]) {
       const sh = shifts.get(o.anchorId)
       if (sh) {
         objectShifts.set(o.id, { page: sh.page, dy: sh.dy, dx: 0 })

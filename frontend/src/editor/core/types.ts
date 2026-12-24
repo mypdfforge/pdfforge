@@ -12,7 +12,7 @@ export type TextStyle = {
 export type PageModel = PageBox & { index: number; editable: boolean; reason: string | null; images: number; paints: number; added?: boolean }
 
 export type TextElement = {
-  id: string; page: number
+  id: string; page: number; origPage?: number
   text: string; originalText: string
   style: TextStyle; originalStyle: TextStyle
   origBox: Rect; x: number; baseline: number; origX: number; origBaseline: number
@@ -64,6 +64,7 @@ export type FlowObject = {
   keepTogetherId: string | null    // figure + caption group
   translatable: boolean            // ops form a safe, state-neutral CTM range
   locked: string | null
+  xobjName?: string
 }
 
 export type TableCell = { r: number; c: number; elIds: string[]; rect: Rect }
@@ -71,6 +72,7 @@ export type TableFill = { x0: number; x1: number; y0: number; y1: number; color:
 export type TableModel = {
   id: string
   page: number
+  origPage?: number
   rect: Rect
   xs: number[]                     // grid lines, PDF pts (xs ascending, ys descending)
   ys: number[]
@@ -83,7 +85,16 @@ export type TableModel = {
   confidence: 'high' | 'low'       // low = borderless guess, needs user confirmation
   fills?: TableFill[]              // shaded cell backgrounds (e.g. navy header, zebra stripes)
   mergedRows?: number[]            // rows with colspans/no interior vertical dividers
+  created?: boolean
+  dirty?: boolean
+  deleted?: boolean
+  origBottom?: number
 }
+
+export type RedactFill = 'black' | 'white' | 'grey'
+export type Redaction = { id: string; page: number; rect: Rect; fill: RedactFill }
+export type ImageAsset = { mime: 'image/png' | 'image/jpeg'; bytes: Uint8Array; w: number; h: number }
+export type PlacedImage = { id: string; page: number; rect: Rect; assetId: string; replacedObjectId?: string; rotate?: number }
 
 export type DocState = {
   name: string; pages: PageModel[]; els: Record<string, TextElement>; order: string[]
@@ -93,11 +104,20 @@ export type DocState = {
   rules?: GraphicRule[]    // absent => no graphic followers
   objects?: FlowObject[]
   tables?: TableModel[]
+  objectRects?: Record<string, Rect>
+  objectPages?: Record<string, number>
+  objectRotations?: Record<string, number>
+  redactions?: Redaction[]
+  assets?: Record<string, ImageAsset>
+  addedImages?: PlacedImage[]
+  removedObjects?: string[]
 }
 
 export type Draw =
   | { kind: 'text'; x: number; y: number; text: string; family: Family; bold: boolean; italic: boolean; size: number; color: RGB; tc: number; tw: number; underline: boolean; strike: boolean; width: number }
   | { kind: 'rect'; x: number; y: number; w: number; h: number; color: RGB }
+  | { kind: 'image'; x: number; y: number; w: number; h: number; assetId: string; mime: 'image/png' | 'image/jpeg'; bytes: Uint8Array; rotate?: number }
+  | { kind: 'xobject'; srcPage: number; opIdx: number; name?: string; x: number; y: number; w: number; h: number; rotate?: number }
 export type PlanPage = { src: number | null; w: number; h: number; edits: OpEdit[]; draws: Draw[] }
 export type Plan = { pages: PlanPage[] }
 export type BuildReport = { warnings: string[]; pageCount: number }

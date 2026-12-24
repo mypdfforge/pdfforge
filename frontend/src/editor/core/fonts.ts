@@ -167,7 +167,7 @@ export class Measurer {
       const font = this.font(name, f, bold, italic)
       const set = this.charSets.get(name)
       const cp = ch.codePointAt(0)
-      if (!isStandardFamily(f) && set && cp !== undefined && !set.has(cp)) w = NaN
+      if (set && cp !== undefined && !set.has(cp)) w = NaN
       else w = font.widthOfTextAtSize(ch, 1000)
     } catch { w = NaN }
     this.cache.set(k, w)

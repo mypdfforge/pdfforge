@@ -230,7 +230,7 @@ export type OpEdit =
   | { idx: number; action: 'remove' }
   | { idx: number; action: 'hide'; origTr?: number }
   | { idx: number; action: 'move'; dy: number }
-  | { idx: number; action: 'translate'; dx: number; dy: number; span: number }
+  | { idx: number; action: 'translate'; dx: number; dy: number; span: number; sx?: number; sy?: number; a?: number; b?: number; c?: number; d?: number }
 
 /** Rewrite the stream: remove / hide / translate individual show instructions. Everything else is byte-identical. */
 export function rewrite(src: string, instrs: Instr[], edits: OpEdit[]): string {
@@ -255,7 +255,7 @@ export function rewrite(src: string, instrs: Instr[], edits: OpEdit[]): string {
       const lastIns = instrs[ed.idx + span - 1] ?? ins
       const spanEnd = lastIns.e
       const chunk = src.slice(ins.s, spanEnd)
-      out += `q 1 0 0 1 ${f(ed.dx ?? 0)} ${f(ed.dy ?? 0)} cm\n${chunk}\nQ\n`
+      out += `q ${f(ed.a ?? ed.sx ?? 1)} ${f(ed.b ?? 0)} ${f(ed.c ?? 0)} ${f(ed.d ?? ed.sy ?? 1)} ${f(ed.dx ?? 0)} ${f(ed.dy ?? 0)} cm\n${chunk}\nQ\n`
       pos = spanEnd
     } else {
       out += `0 ${f(ed.dy ?? 0)} Td\n${orig}\n0 ${f(-(ed.dy ?? 0))} Td\n`

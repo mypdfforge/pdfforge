@@ -72,7 +72,7 @@ export class Session {
     return this._ov.v
   }
   isDirtyPage(i) { const p = this.plan().pages[i]; return !!p && (p.src === null || p.edits.length > 0 || p.draws.length > 0) }
-  sig(i) { const p = this.plan().pages[i]; return p ? (this.isDirtyPage(i) ? `${i}:${p.src}:` + JSON.stringify([p.edits, p.draws]) : `${i}:orig`) : '' }
+  sig(i) { const p = this.plan().pages[i]; return p ? (this.isDirtyPage(i) ? `${i}:${p.src}:` + JSON.stringify([p.edits, p.draws], (k, v) => (k === 'bytes' ? undefined : v)) : `${i}:orig`) : '' }
 
   /** Render output page i into canvas. Preview = the export engine's own output, so it cannot disagree with the download. */
   renderPage(canvas, i, zoom) {
@@ -115,8 +115,15 @@ export class Session {
     const t = this.engine.build(plan, { onProgress })
     this.exporting = t
     try {
-      const { bytes, report } = await t.promise
+      let { bytes, report } = await t.promise
       const validation = await validateExport(this.pdfjs, bytes, doc, plan)
+      if (doc.redactions?.length) {
+        const { redactMatchesInPdf } = await import('../features/find-replace/findReplaceEngine.js')
+        for (const fill of ['black', 'white', 'grey']) {
+          const matches = doc.redactions.filter((r) => r.fill === fill).map((r) => ({ page: r.page, rect: r.rect }))
+          if (matches.length) bytes = (await redactMatchesInPdf(bytes, matches, fill)).bytes
+        }
+      }
       return { blob: new Blob([bytes], { type: 'application/pdf' }), bytes, validation, report, doc }
     } finally { this.exporting = null }
   }

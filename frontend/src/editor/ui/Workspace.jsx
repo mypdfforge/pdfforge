@@ -3,11 +3,19 @@ import { TopBar, FormatBar } from './Toolbar.jsx'
 import Inspector from './Inspector.jsx'
 import { ExportDialog, FindDialog, VersionsDialog } from './Dialogs.jsx'
 import { rectToCss, cssToPdf } from '../core/geometry.ts'
+import { flowedGrid } from '../core/table.ts'
 import { wrapText } from '../core/layout.ts'
 import { saveDoc, addVersion, isStorageError } from '../core/projects.ts'
 import { FONT_CSS, hex, sampleBackground, canCoverLocked } from '../ui-util.js'
 
 const useStore = (s) => useSyncExternalStore(s.subscribe, s.getVersion)
+const _imgUrlCache = new WeakMap()
+const assetDataUrl = (a) => {
+  if (!a?.bytes) return null
+  if (_imgUrlCache.has(a.bytes)) return _imgUrlCache.get(a.bytes)
+  let b = ''; for (let i = 0; i < a.bytes.length; i++) b += String.fromCharCode(a.bytes[i])
+  const u = `data:${a.mime};base64,${btoa(b)}`; _imgUrlCache.set(a.bytes, u); return u
+}
 
 function useVisible(ref, margin = '200px') {
   const [v, setV] = useState(false)
@@ -309,12 +317,18 @@ function TextEditor({ store, doc, target, rect, pageBox, zoom, onDone, editorApi
   )
 }
 
-function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, lanes, editing, setEditing, tool, setTool, canvasRefs, notify, onCover, editorApiRef, onActiveStyle }) {
+function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, lanes, editing, setEditing, tool, setTool, redactFill, tableDims, onSelectTarget, canvasRefs, notify, onCover, editorApiRef, onActiveStyle }) {
   const wrap = useRef(null), canvas = useRef(null)
   const visible = useVisible(wrap)
   const pp = session.plan().pages[index]
   const sig = session.sig(index)
   const pageBox = boxOf(index)
+  const [drag, setDrag] = useState(null)
+  const dragRef = useRef(null)
+  dragRef.current = drag
+  const [imgDrag, setImgDrag] = useState(null)
+  const imgDragRef = useRef(null)
+  imgDragRef.current = imgDrag
   useEffect(() => { canvasRefs.current[index] = canvas.current; return () => { delete canvasRefs.current[index] } }, [index])
   useEffect(() => {
     const c = canvas.current
@@ -322,13 +336,101 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
     const t = session.renderPage(c, index, zoom)
     return () => t.cancel()
   }, [visible, sig, zoom, session, index])
+  useEffect(() => {
+    if (!drag) return
+    const move = (e) => {
+      const r = wrap.current?.getBoundingClientRect()
+      if (!r) return
+      const x1 = Math.max(0, Math.min(r.width, e.clientX - r.left))
+      const y1 = Math.max(0, Math.min(r.height, e.clientY - r.top))
+      setDrag((d) => (d ? { ...d, x1, y1 } : null))
+    }
+    const up = () => {
+      const d = dragRef.current
+      setDrag(null)
+      if (!d) return
+      const x0 = Math.min(d.x0, d.x1), x1 = Math.max(d.x0, d.x1)
+      const y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1)
+      if (x1 - x0 < 4 || y1 - y0 < 4) return
+      const [px0, pyTop] = cssToPdf(pageBox, zoom, x0, y0)
+      const [px1, pyBot] = cssToPdf(pageBox, zoom, x1, y1)
+      store.addRedaction(index, { x: px0, y: pyBot, w: px1 - px0, h: pyTop - pyBot }, redactFill)
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
+  }, [!!drag, pageBox, zoom, index, redactFill, store])
+
+  useEffect(() => {
+    if (!imgDrag) return
+    const move = (e) => {
+      const d = imgDragRef.current
+      if (!d) return
+      const dx = e.clientX - d.sx, dy = e.clientY - d.sy
+      setImgDrag((prev) => (prev ? { ...prev, dx, dy, shift: e.shiftKey } : null))
+    }
+    const up = (e) => {
+      const d = imgDragRef.current
+      setImgDrag(null)
+      if (!d || (Math.abs(d.dx) < 2 && Math.abs(d.dy) < 2)) return
+      const r = d.origRect
+      let next, targetPage = index
+      if (d.mode === 'move') {
+        const hit = document.elementsFromPoint?.(e.clientX, e.clientY).find((el) => el.dataset?.page != null)
+        const tp = hit ? Number(hit.dataset.page) : index
+        const targetPm = doc.pages[tp]
+        if (tp !== index && targetPm && wrap.current) {
+          const sr = wrap.current.getBoundingClientRect()
+          const tr = hit.getBoundingClientRect()
+          const sc = rectToCss(pageBox, zoom, r)
+          const [px, pyTop] = cssToPdf(targetPm, zoom, sr.left + sc.left + d.dx - tr.left, sr.top + sc.top + d.dy - tr.top)
+          next = { ...r, x: px, y: pyTop - r.h }
+          targetPage = tp
+        } else {
+          const nx = Math.max(pageBox.x0 - r.w + 16, Math.min(pageBox.x0 + pageBox.width - 16, r.x + d.dx / zoom))
+          const ny = Math.max(pageBox.y0 - r.h + 16, Math.min(pageBox.y0 + pageBox.height - 16, r.y - d.dy / zoom))
+          next = { ...r, x: nx, y: ny }
+        }
+      } else {
+        const w = Math.max(d.kind === 'table' ? 40 : 8, r.w + d.dx / zoom)
+        const h = d.shift || d.kind === 'table' || d.kind === 'redact' ? Math.max(d.kind === 'table' ? 24 : 8, r.h + d.dy / zoom) : w * (r.h / r.w)
+        next = { x: r.x, y: r.y + r.h - h, w, h }
+      }
+      if (d.kind === 'pdfimg') store.updatePdfImageRect(d.id, next, targetPage)
+      else if (d.kind === 'table') store.resizeTable(d.id, next, targetPage)
+      else if (d.kind === 'redact') store.updateRedactionRect(d.id, next, targetPage)
+      else store.updateImageRect(d.id, next, targetPage)
+      if (targetPage !== index) onSelectTarget({ kind: d.kind === 'image' ? 'image' : d.kind, id: d.id })
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
+  }, [!!imgDrag, pageBox, doc.pages, index, zoom, store])
+
   const sel = store.selection
   const onPageDown = (e) => {
-    if (tool !== 'add' || e.target.closest('.pe-ov')) return
+    if (tool === 'redact' && !e.target.closest('.pe-ov.redact')) {
+      e.preventDefault(); e.stopPropagation()
+      const r = wrap.current.getBoundingClientRect()
+      const x0 = Math.max(0, Math.min(r.width, e.clientX - r.left))
+      const y0 = Math.max(0, Math.min(r.height, e.clientY - r.top))
+      setDrag({ x0, y0, x1: x0, y1: y0 })
+      return
+    }
+    if (tool !== 'add' && tool !== 'table' || e.target.closest('.pe-ov')) return
     e.preventDefault()
     e.stopPropagation()
   }
   const onPageClick = (e) => {
+    if (tool === 'redact') { e.stopPropagation(); return }
+    if (tool === 'table') {
+      e.stopPropagation()
+      const r = wrap.current.getBoundingClientRect()
+      const [x, y] = cssToPdf(pageBox, zoom, e.clientX - r.left, e.clientY - r.top)
+      store.insertTable(Math.min(index, doc.pages.length - 1), x, y, tableDims.rows, tableDims.cols)
+      setTool(null)
+      return
+    }
     if (tool !== 'add' || e.target.closest('.pe-ov')) return
     e.stopPropagation()
     const r = wrap.current.getBoundingClientRect()
@@ -338,13 +440,32 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
     setTool(null); setEditing({ kind: 'el', id, rect: added.origBox, page: added.page })
   }
   const items = overlays[index] || []
+  const redactions = (doc.redactions || []).filter((r) => r.page === index)
+  const removedObjs = new Set(doc.removedObjects || [])
+  const pdfImages = (doc.objects || []).filter((o) => {
+    if ((doc.objectPages?.[o.id] ?? o.page) !== index || o.kind !== 'image' || removedObjs.has(o.id)) return false
+    const fullBg = o.rect.w > pageBox.width * 0.85 && o.rect.h > pageBox.height * 0.85
+    return tool === 'image' || !fullBg
+  })
+  const addedImages = (doc.addedImages || []).filter((im) => im.page === index)
+  const cascadeRes = doc.flow?.enabled ? store.cascade() : null
+  const pageTables = (doc.tables || []).flatMap((t) => {
+    if (t.deleted) return []
+    const segs = cascadeRes ? flowedGrid(t, doc, cascadeRes) : null
+    if (segs) return segs.filter((g) => g.page === index).map((g) => ({ t, rect: { x: t.xs[0], y: g.ys[g.ys.length - 1], w: t.xs[t.xs.length - 1] - t.xs[0], h: g.ys[0] - g.ys[g.ys.length - 1] } }))
+    return t.page === index ? [{ t, rect: t.rect }] : []
+  })
   return (
-    <div ref={wrap} className={`pe-page${pp.src === null ? ' added' : ''}${tool === 'add' ? ' tool-add' : ''}`} data-page={index} data-testid={`page-${index}`}
+    <div ref={wrap} className={`pe-page${pp.src === null ? ' added' : ''}${tool === 'add' ? ' tool-add' : ''}${tool === 'redact' ? ' tool-redact' : ''}${tool === 'table' ? ' tool-table' : ''}`} data-page={index} data-testid={`page-${index}`}
       style={{ width: pp.w * zoom, height: pp.h * zoom }} onMouseDown={onPageDown} onClick={onPageClick}>
       <canvas ref={canvas} aria-label={`Page ${index + 1}`} />
-      {doc.flow?.enabled && (lanes || []).map((l, i) => (
+      {visible && doc.flow?.enabled && (lanes || []).map((l, i) => (
         <div key={i} className="pe-lane" style={{ position: 'absolute', pointerEvents: 'none', borderLeft: '1px dashed rgba(59, 130, 246, 0.25)', borderRight: '1px dashed rgba(59, 130, 246, 0.25)', left: (l.x0 - pageBox.x0) * zoom, top: 0, width: (l.x1 - l.x0) * zoom, height: '100%', zIndex: 1 }} />
       ))}
+      {visible && imgDrag && (imgDrag.dx || imgDrag.dy) && (() => {
+        const sc = rectToCss(pageBox, zoom, imgDrag.origRect)
+        return <div className="pe-drag-src" style={{ left: sc.left, top: sc.top, width: sc.width, height: sc.height }} />
+      })()}
       {visible && items.map((o) => {
         const c = rectToCss(pageBox, zoom, o.rect)
         const bad = (issues.byId[o.id] || []).some((i) => i.kind === 'overflow' || i.kind === 'collision')
@@ -359,6 +480,7 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
             title={lockReason || undefined}
             onClick={(e) => {
               e.stopPropagation()
+              if (tool === 'redact' || tool === 'image' || tool === 'table') return
               if (store.painter) {
                 if (lockReason) notify(lockReason)
                 else store.paintOn({ kind: o.kind, id: o.id })
@@ -370,10 +492,151 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
                 }
               }
             }}
-            onDoubleClick={(e) => { e.stopPropagation(); if (!store.painter) open() }}
+            onDoubleClick={(e) => { e.stopPropagation(); if (!store.painter && tool !== 'redact' && tool !== 'image' && tool !== 'table') open() }}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); store.select({ kind: o.kind, id: o.id }); open() } else if (e.key === ' ') { e.preventDefault(); store.select({ kind: o.kind, id: o.id }) } }} />
         )
       })}
+      {visible && pageTables.map(({ t, rect }) => {
+        const d = imgDrag?.kind === 'table' && imgDrag.id === t.id ? imgDrag : null
+        const r = d
+          ? (d.mode === 'move'
+            ? { ...rect, x: rect.x + d.dx / zoom, y: rect.y - d.dy / zoom }
+            : (() => { const w = Math.max(40, rect.w + d.dx / zoom); const h = Math.max(24, rect.h + d.dy / zoom); return { x: rect.x, y: rect.y + rect.h - h, w, h } })())
+          : rect
+        const c = rectToCss(pageBox, zoom, r)
+        const isSel = sel?.kind === 'table' && sel.id === t.id
+        return (
+          <div key={t.id} role="button" tabIndex={0} aria-label={`Table on page ${index + 1}`}
+            title="Drag border to move, or click to resize, edit, or delete table"
+            className={`pe-ov table${isSel ? ' sel' : ''}${d ? ' dragging' : ''}`}
+            style={{ left: c.left - 5, top: c.top - 5, width: c.width + 10, height: c.height + 10 }}
+            onDragStart={(e) => e.preventDefault()}
+            onMouseDown={(e) => {
+              if (e.target.closest('.pe-resize-handle')) return
+              e.stopPropagation(); e.preventDefault()
+              onSelectTarget({ kind: 'table', id: t.id })
+              setImgDrag({ kind: 'table', id: t.id, mode: 'move', origRect: rect, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0, shift: false })
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); store.deleteTable(t.id) } }}>
+            {isSel && (
+              <div className="pe-resize-handle" style={{ background: '#059669' }} title="Drag to resize table"
+                onMouseDown={(e) => {
+                  e.stopPropagation(); e.preventDefault()
+                  setImgDrag({ kind: 'table', id: t.id, mode: 'resize', origRect: rect, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0, shift: true })
+                }} />
+            )}
+          </div>
+        )
+      })}
+      {visible && pdfImages.map((o) => {
+        const baseRect = doc.objectRects?.[o.id] ?? o.rect
+        const d = imgDrag?.kind === 'pdfimg' && imgDrag.id === o.id ? imgDrag : null
+        const r = d
+          ? (d.mode === 'move'
+            ? { ...baseRect, x: baseRect.x + d.dx / zoom, y: baseRect.y - d.dy / zoom }
+            : (() => { const w = Math.max(12, baseRect.w + d.dx / zoom); const h = d.shift ? Math.max(12, baseRect.h + d.dy / zoom) : w * (baseRect.h / baseRect.w); return { x: baseRect.x, y: baseRect.y + baseRect.h - h, w, h } })())
+          : baseRect
+        const c = rectToCss(pageBox, zoom, r)
+        const isSel = sel?.kind === 'pdfimg' && sel.id === o.id
+        const rot = doc.objectRotations?.[o.id] ?? 0
+        return (
+          <div key={o.id} role="button" tabIndex={0} aria-label={`PDF image on page ${index + 1}`}
+            title="Drag to move, or click to resize, replace, or delete"
+            className={`pe-ov pdfimg${isSel ? ' sel' : ''}${d ? ' dragging' : ''}`}
+            style={{ left: c.left - 2, top: c.top - 2, width: c.width + 4, height: c.height + 4, transform: rot ? `rotate(${rot}deg)` : undefined }}
+            onDragStart={(e) => e.preventDefault()}
+            onMouseDown={(e) => {
+              if (e.target.closest('.pe-resize-handle')) return
+              e.stopPropagation(); e.preventDefault()
+              onSelectTarget({ kind: 'pdfimg', id: o.id })
+              setImgDrag({ kind: 'pdfimg', id: o.id, mode: 'move', origRect: baseRect, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0, shift: false })
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); store.removePdfImage(o.id) } }}>
+            {isSel && (
+              <div className="pe-resize-handle" title="Drag to resize (hold Shift for free aspect)"
+                onMouseDown={(e) => {
+                  e.stopPropagation(); e.preventDefault()
+                  setImgDrag({ kind: 'pdfimg', id: o.id, mode: 'resize', origRect: baseRect, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0, shift: e.shiftKey })
+                }} />
+            )}
+          </div>
+        )
+      })}
+      {visible && addedImages.map((im) => {
+        const d = imgDrag?.kind === 'image' && imgDrag.id === im.id ? imgDrag : null
+        const r = d
+          ? (d.mode === 'move'
+            ? { ...im.rect, x: im.rect.x + d.dx / zoom, y: im.rect.y - d.dy / zoom }
+            : (() => { const w = Math.max(12, im.rect.w + d.dx / zoom); const h = d.shift ? Math.max(12, im.rect.h + d.dy / zoom) : w * (im.rect.h / im.rect.w); return { x: im.rect.x, y: im.rect.y + im.rect.h - h, w, h } })())
+          : im.rect
+        const c = rectToCss(pageBox, zoom, r)
+        const isSel = sel?.kind === 'image' && sel.id === im.id
+        const previewUrl = d ? assetDataUrl(doc.assets?.[im.assetId]) : null
+        const rot = im.rotate ?? 0
+        return (
+          <div key={im.id} role="button" tabIndex={0} aria-label={`Added image on page ${index + 1}`}
+            className={`pe-ov img${isSel ? ' sel' : ''}${d ? ' dragging' : ''}`}
+            style={{ left: c.left, top: c.top, width: c.width, height: c.height, transform: rot ? `rotate(${rot}deg)` : undefined }}
+            onDragStart={(e) => e.preventDefault()}
+            onMouseDown={(e) => {
+              if (e.target.closest('.pe-resize-handle')) return
+              e.stopPropagation(); e.preventDefault()
+              onSelectTarget({ kind: 'image', id: im.id })
+              setImgDrag({ kind: 'image', id: im.id, mode: 'move', origRect: im.rect, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0, shift: false })
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); store.removeImage(im.id) } }}>
+            {previewUrl && <img src={previewUrl} alt="" style={{ width: '100%', height: '100%', opacity: 0.85, pointerEvents: 'none', display: 'block' }} />}
+            {isSel && (
+              <div className="pe-resize-handle" title="Drag to resize (hold Shift for free aspect)"
+                onMouseDown={(e) => {
+                  e.stopPropagation(); e.preventDefault()
+                  setImgDrag({ kind: 'image', id: im.id, mode: 'resize', origRect: im.rect, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0, shift: e.shiftKey })
+                }} />
+            )}
+          </div>
+        )
+      })}
+      {visible && redactions.map((r) => {
+        const d = imgDrag?.kind === 'redact' && imgDrag.id === r.id ? imgDrag : null
+        const rr = d
+          ? (d.mode === 'move'
+            ? { ...r.rect, x: r.rect.x + d.dx / zoom, y: r.rect.y - d.dy / zoom }
+            : (() => { const w = Math.max(8, r.rect.w + d.dx / zoom); const h = Math.max(8, r.rect.h + d.dy / zoom); return { x: r.rect.x, y: r.rect.y + r.rect.h - h, w, h } })())
+          : r.rect
+        const c = rectToCss(pageBox, zoom, rr)
+        const isSel = sel?.kind === 'redact' && sel.id === r.id
+        return (
+          <div key={r.id} role="button" tabIndex={0} aria-label={`Redaction box on page ${index + 1}`}
+            className={`pe-ov redact${isSel ? ' sel' : ''}${d ? ' dragging' : ''}`}
+            style={{ left: c.left, top: c.top, width: c.width, height: c.height }}
+            onDragStart={(e) => e.preventDefault()}
+            onMouseDown={(e) => {
+              if (e.target.closest('.pe-resize-handle')) return
+              e.stopPropagation(); e.preventDefault()
+              store.select({ kind: 'redact', id: r.id })
+              setImgDrag({ kind: 'redact', id: r.id, mode: 'move', origRect: r.rect, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0, shift: true })
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); store.removeRedaction(r.id) } }}>
+            {isSel && (
+              <div className="pe-resize-handle" style={{ background: '#dc2626' }} title="Drag to resize redaction box"
+                onMouseDown={(e) => {
+                  e.stopPropagation(); e.preventDefault()
+                  setImgDrag({ kind: 'redact', id: r.id, mode: 'resize', origRect: r.rect, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0, shift: true })
+                }} />
+            )}
+          </div>
+        )
+      })}
+      {drag && (
+        <div className="pe-marquee" style={{
+          left: Math.min(drag.x0, drag.x1), top: Math.min(drag.y0, drag.y1),
+          width: Math.abs(drag.x1 - drag.x0), height: Math.abs(drag.y1 - drag.y0),
+        }} />
+      )}
       {editing && editing.page === index && editing.rect && (
         <TextEditor store={store} doc={doc} target={editing} rect={editing.rect} pageBox={pageBox} zoom={zoom} onDone={() => setEditing(null)} editorApiRef={editorApiRef} onActiveStyle={onActiveStyle} />
       )}
@@ -407,9 +670,19 @@ export default function Workspace({ session, projectId, onClose }) {
   const [zoom, setZoom] = useState(1)
   const [editing, setEditing] = useState(null)
   const [tool, setTool] = useState(null)
+  const [redactFill, setRedactFill] = useState('black')
+  const [tableDims, setTableDims] = useState({ rows: 3, cols: 3 })
   const [cur, setCur] = useState(0)
   const [dialog, setDialog] = useState(null)
   const [side, setSide] = useState(false)
+  const selectTool = useCallback((next) => {
+    setTool(next)
+    if (next === 'redact' || next === 'image' || next === 'table') { setEditing(null); setSide(true) }
+  }, [])
+  const selectTarget = useCallback((t) => {
+    store.select(t)
+    if (t && ['redact', 'image', 'pdfimg', 'table'].includes(t.kind)) { setEditing(null); setSide(true) }
+  }, [store])
   const [toast, setToast] = useState('')
   const [save, setSave] = useState({ state: projectId ? 'saved' : 'off', detail: projectId ? '' : 'Local storage unavailable: work is not saved between visits.' })
   const canvasRefs = useRef({})
@@ -486,8 +759,13 @@ export default function Workspace({ session, projectId, onClose }) {
   const editingObj = editing ? (editing.kind === 'block' ? doc.blocks?.find((b) => b.id === editing.id) : doc.els[editing.id]) : null
   const activeEditing = editing && editingObj && !editingObj.deleted ? editing : null
   useEffect(() => { if (editing && !activeEditing) { setActiveStyle(null); setEditing(null) } }, [editing, activeEditing])
-  const target = sel ? (sel.kind === 'block' ? doc.blocks?.find((b) => b.id === sel.id) : doc.els[sel.id]) : null
-  const style = (activeEditing ? activeStyle : null) ?? (target && (sel.kind === 'el' ? (!target.locked || target.cover || target.created ? target.style : null) : target.style))
+  const target = sel ? (sel.kind === 'block' ? doc.blocks?.find((b) => b.id === sel.id)
+    : sel.kind === 'redact' ? doc.redactions?.find((r) => r.id === sel.id)
+    : sel.kind === 'image' ? doc.addedImages?.find((im) => im.id === sel.id)
+    : sel.kind === 'pdfimg' ? doc.objects?.find((o) => o.id === sel.id)
+    : sel.kind === 'table' ? doc.tables?.find((t) => t.id === sel.id && !t.deleted)
+    : doc.els[sel.id]) : null
+  const style = (activeEditing ? activeStyle : null) ?? (target && (sel.kind === 'el' || sel.kind === 'block') && (sel.kind === 'el' ? (!target.locked || target.cover || target.created ? target.style : null) : target.style))
   const match = useMemo(() => (sel ? store.matchSelection() : { els: [], blocks: [] }), [sel, doc])
   const matchCount = match.els.length + match.blocks.length
 
@@ -529,7 +807,7 @@ export default function Workspace({ session, projectId, onClose }) {
         onBack={async () => { await flush(); onClose() }} onRename={(n) => store.commit('Rename', (d) => ({ ...d, name: n }))}
         onExport={() => { setEditing(null); setDialog('export') }} onFind={() => setDialog('find')} onVersions={() => setDialog('versions')} canVersions={!!projectId}
         exporting={!!session.exporting} toggleSide={() => setSide((v) => !v)} />
-      <FormatBar store={store} target={sel} style={style} tool={tool} setTool={setTool} matchCount={matchCount} onStyle={applyStyle}
+      <FormatBar store={store} target={sel} style={style} tool={tool} setTool={selectTool} matchCount={matchCount} onStyle={applyStyle}
         onApplyAll={() => { const s = style; store.applyToAll(match, { family: s.family, bold: s.bold, italic: s.italic, size: s.size, color: s.color, underline: s.underline, strike: s.strike, highlight: s.highlight, align: s.align, lineHeight: s.lineHeight, charSpacing: s.charSpacing, wordSpacing: s.wordSpacing }, 'Apply to matching'); notify(`Applied to ${matchCount} items`) }} />
       <div className="pe-body">
         <nav className="pe-thumbs" aria-label="Pages">
@@ -538,13 +816,14 @@ export default function Workspace({ session, projectId, onClose }) {
         <div className="pe-canvas" ref={scroller} onScroll={onScroll} onClick={() => !editing && !store.painter && store.select(null)}>
           {plan.pages.map((_, i) => (
             <PageView key={i} session={session} store={store} doc={doc} index={i} zoom={zoom} boxOf={boxOf} overlays={overlays} issues={issues}
-              lanes={lanesByPage[i]} editing={activeEditing} setEditing={setEditing} tool={tool} setTool={setTool} canvasRefs={canvasRefs} notify={notify} onCover={coverLocked}
+              lanes={lanesByPage[i]} editing={activeEditing} setEditing={setEditing} tool={tool} setTool={selectTool} redactFill={redactFill} tableDims={tableDims} onSelectTarget={selectTarget} canvasRefs={canvasRefs} notify={notify} onCover={coverLocked}
               editorApiRef={editorApiRef} onActiveStyle={setActiveStyle} />
           ))}
         </div>
         <aside className={`pe-side${side ? ' open' : ''}`} aria-label="Properties">
           <Inspector session={session} store={store} doc={doc} sel={sel} target={target} issues={issues} pageCount={pageCount} cur={cur}
-            onCover={coverLocked} onEdit={(t) => { const o = overlays.flat().find((x) => x.kind === t.kind && x.id === t.id); if (o) setEditing({ ...t, rect: o.rect, page: overlays.findIndex((p) => p.includes(o)) }) }} onSelect={(t, page) => { store.select(t); if (page != null) goto(page) }} />
+            tool={tool} setTool={selectTool} redactFill={redactFill} setRedactFill={setRedactFill} tableDims={tableDims} setTableDims={setTableDims} notify={notify}
+            onCover={coverLocked} onEdit={(t) => { const o = overlays.flat().find((x) => x.kind === t.kind && x.id === t.id); if (o) setEditing({ ...t, rect: o.rect, page: overlays.findIndex((p) => p.includes(o)) }) }} onSelect={(t, page) => { selectTarget(t); if (page != null) goto(page) }} />
         </aside>
       </div>
       {toast && <div className="pe-toast" role="status">{toast}</div>}

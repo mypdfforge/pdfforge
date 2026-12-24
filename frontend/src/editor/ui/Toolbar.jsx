@@ -1,5 +1,5 @@
 import React from 'react'
-import { ArrowLeft, Undo2, Redo2, ZoomIn, ZoomOut, Zap, Download, Bold, Italic, Underline, Strikethrough, AlignLeft, AlignCenter, AlignRight, AlignJustify, Paintbrush, Highlighter, Trash2, Search, History, Plus, Loader2, Check, AlertCircle, ShieldCheck, Type, PanelLeft } from 'lucide-react'
+import { ArrowLeft, Undo2, Redo2, ZoomIn, ZoomOut, Zap, Download, Bold, Italic, Underline, Strikethrough, AlignLeft, AlignCenter, AlignRight, AlignJustify, Paintbrush, Highlighter, Trash2, Search, History, Plus, Loader2, Check, AlertCircle, ShieldCheck, Type, PanelLeft, EyeOff, ImagePlus, Table } from 'lucide-react'
 import { hex, rgb, FAMILIES, FONT_CSS } from '../ui-util.js'
 
 const SAVE = {
@@ -77,6 +77,33 @@ export function FormatBar({ store, target, style, tool, setTool, onApplyAll, mat
         aria-pressed={tool === 'add'}
         onClick={() => setTool(tool === 'add' ? null : 'add')}>
         <Plus size={15} /> {tool === 'add' ? 'Click page…' : 'Add Text'}
+      </button>
+      <button type="button" className={`pe-tb box accent${tool === 'redact' ? ' on' : ''}`}
+        title={tool === 'redact' ? 'Drag on the page to redact an area (Esc when done)' : 'Redact sensitive areas'}
+        aria-label={tool === 'redact' ? 'Drag on the page to redact' : 'Redact'}
+        aria-pressed={tool === 'redact'}
+        onClick={() => setTool(tool === 'redact' ? null : 'redact')}>
+        <EyeOff size={15} /> {tool === 'redact' ? 'Drag to redact…' : 'Redact'}
+      </button>
+      <button type="button" className={`pe-tb box accent${tool === 'image' ? ' on' : ''}`}
+        title={tool === 'image' ? 'Manage, replace, or add images/logos (Esc when done)' : 'Add or replace images & logos'}
+        aria-label="Images & Logos"
+        aria-pressed={tool === 'image'}
+        onClick={() => setTool(tool === 'image' ? null : 'image')}>
+        <ImagePlus size={15} /> Image
+      </button>
+      <button type="button" className={`pe-tb box accent${tool === 'table' ? ' on' : ''}`}
+        title={tool === 'table' ? 'Click on the page to insert a table (Esc when done)' : 'Insert or edit tables'}
+        aria-label="Table"
+        aria-pressed={tool === 'table'}
+        onClick={() => setTool(tool === 'table' ? null : 'table')}>
+        <Table size={15} /> {tool === 'table' ? 'Click page…' : 'Table'}
+      </button>
+      <button type="button" className="pe-tb box accent"
+        title="Configure rows and columns on the right to insert a new table"
+        aria-label="New Table"
+        onClick={() => { store.select(null); setTool('table') }}>
+        <Plus size={14} /> New Table
       </button>
       <div className="pe-sep" />
       <button className="pe-tb" disabled={off} aria-label="Decrease font size" onClick={() => set({ size: Math.max(4, +(s.size - 0.5).toFixed(2)) }, 'Font size')}>-</button>
