@@ -12,8 +12,11 @@ export const isChanged = (e: TextElement) =>
   e.created || e.deleted || e.text !== e.originalText || !sameStyle(e.style, e.originalStyle) || e.x !== e.origX || e.baseline !== e.origBaseline || e.wrap || (e.origPage !== undefined && e.origPage !== e.page)
 export const shouldRemoveCoveredOps = (e: TextElement) =>
   !!e.cover && e.ops.length > 0 && e.movable && /invisible/i.test(e.locked ?? '')
-const coverRect = (e: TextElement): Draw =>
-  ({ kind: 'rect', x: e.origBox.x - 0.5, y: e.origBox.y - 0.5, w: e.origBox.w + 1, h: e.origBox.h + 1, color: e.cover! })
+const coverRect = (e: TextElement): Draw => {
+  const ocr = /invisible|ocr/i.test(e.locked ?? '')
+  const px = ocr ? 2 : 0.5, pb = ocr ? 1.5 : 0.5, pt = ocr ? 3 : 0.5
+  return { kind: 'rect', x: e.origBox.x - px, y: e.origBox.y - pb, w: e.origBox.w + px * 2, h: e.origBox.h + pb + pt, color: e.cover! }
+}
 const REDACT_RGB: Record<RedactFill, RGB> = { black: [0, 0, 0], white: [1, 1, 1], grey: [0.5, 0.5, 0.5] }
 const pushRedactions = (pages: PlanPage[], doc: DocState) => {
   for (const r of doc.redactions ?? []) {
@@ -78,7 +81,7 @@ export function cascadePlan(doc: DocState, m: Measurer): Plan {
     const changed = isChanged(el) || dirtyTableEls.has(id)
     // Squeeze that alters glyph metrics forces redraw (move ops cannot resize original glyphs).
     const metricsTouched = !!sq && (sq.sizeDelta !== 0 || (sq.lineHeightK !== 1 && el.text.includes('\n')))
-    if (el.deleted) { if (el.cover) pages[el.page].draws.push(coverRect(el)); removeOps(el, el.origPage ?? el.page); continue }
+    if (el.deleted) { if (el.cover) pages[el.page].draws.unshift(coverRect(el)); removeOps(el, el.origPage ?? el.page); continue }
     const parts = res.chunks.get(id)
     if (parts) {
       removeOps(el, el.origPage ?? el.page)
@@ -96,7 +99,7 @@ export function cascadePlan(doc: DocState, m: Measurer): Plan {
       for (const op of el.ops) pages[el.page].edits.push({ idx: op, action: 'move', dy: sh.dy }) // original font, byte-identical
       continue
     }
-    if (el.cover) { pages[el.page].draws.push(coverRect(el)); if (shouldRemoveCoveredOps(el)) removeOps(el, el.origPage ?? el.page) }
+    if (el.cover) { pages[el.page].draws.unshift(coverRect(el)); if (shouldRemoveCoveredOps(el)) removeOps(el, el.origPage ?? el.page) }
     else removeOps(el, el.origPage ?? el.page)
     const s = styled(el.style)
     const wrap = el.wrap || !!doc.flow?.enabled
@@ -205,7 +208,7 @@ export function buildPlan(doc: DocState, m: Measurer): Plan {
     const pg = pages[e.page]
     if (!e.created) {
       if (e.locked && !e.cover) continue
-      if (e.cover) { pg.draws.push(coverRect(e)); if (shouldRemoveCoveredOps(e)) for (const op of e.ops) pg.edits.push({ idx: op, action: 'remove' }) }
+      if (e.cover) { pg.draws.unshift(coverRect(e)); if (shouldRemoveCoveredOps(e)) for (const op of e.ops) pg.edits.push({ idx: op, action: 'remove' }) }
       else for (const op of e.ops) pg.edits.push({ idx: op, action: 'remove' })
     }
     if (e.deleted) continue

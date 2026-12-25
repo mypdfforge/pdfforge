@@ -48,7 +48,7 @@ import { runChunkedConversion } from './conversionWorkerClient.js'
 import { pdfToExcel as legacyPdfToExcel, setPdfjs } from './pdfToExcel.js'
 
 // ─── Lazy-loaded heavy libraries (code-split, loaded only when tool runs) ────
-const loadJsPDF      = () => import('jspdf').then(m => m.jsPDF)
+const loadNativePdf  = () => import('./nativePdfExport.js')
 const loadAutoTable  = () => import('jspdf-autotable').then(m => m.default || m.autoTable || m)
 const loadHtml2Canvas= () => import('html2canvas').then(m => m.default)
 const loadMammoth    = () => import('mammoth').then(m => m.default ?? m)
@@ -85,12 +85,14 @@ const tick = () => (globalThis.scheduler?.yield?.() ??
 
 /** Load a file as ArrayBuffer */
 const toArrayBuffer = (file) =>
-  new Promise((res, rej) => {
-    const r = new FileReader()
-    r.onload = () => res(r.result)
-    r.onerror = rej
-    r.readAsArrayBuffer(file)
-  })
+  typeof file?.arrayBuffer === 'function'
+    ? file.arrayBuffer()
+    : new Promise((res, rej) => {
+        const r = new FileReader()
+        r.onload = () => res(r.result)
+        r.onerror = rej
+        r.readAsArrayBuffer(file)
+      })
 
 /** Load a file as text */
 const toText = (file) =>
@@ -540,7 +542,7 @@ export async function wordToPdf(file, onProgress) {
     console.warn('[convertClient] docx2pdf WASM failed, falling back to legacy renderer:', wasmErr)
   }
 
-  const [jsPDF, h2c, JSZip] = await Promise.all([loadJsPDF(), loadHtml2Canvas(), loadJSZip()])
+  const [h2c, JSZip, { collectDomTextItems, canvasToJpgBytes, buildRasterWithTextPdf }] = await Promise.all([loadHtml2Canvas(), loadJSZip(), loadNativePdf()])
   const arrayBuf = await toArrayBuffer(file)
 
   // ── Primary Engine: High-Fidelity Direct OOXML Renderer ──
@@ -554,17 +556,17 @@ export async function wordToPdf(file, onProgress) {
         await document.fonts.ready
       }
 
-      // 1 pt = 25.4 / 72 mm = 0.352778 mm
       const PT_TO_MM = 25.4 / 72.0
       const widthMm = pageWidthPt * PT_TO_MM
       const heightMm = pageHeightPt * PT_TO_MM
-      const orientation = widthMm > heightMm ? 'landscape' : 'portrait'
-
-      const jspdf = new jsPDF({ unit: 'mm', format: [widthMm, heightMm], orientation })
+      const rasterPages = []
 
       for (let i = 0; i < pages.length; i++) {
         await tick()
         const pageEl = pages[i]
+        const srcW = pageEl.offsetWidth || pageWidthPt / 0.75
+        const srcH = pageEl.offsetHeight || pageHeightPt / 0.75
+        const textItems = collectDomTextItems(pageEl, 0, srcH, srcW)
 
         const canvas = await h2c(pageEl, {
           scale: 2, // 2x sharp rendering
@@ -574,12 +576,7 @@ export async function wordToPdf(file, onProgress) {
           logging: false,
         })
 
-        if (i > 0) {
-          jspdf.addPage([widthMm, heightMm], orientation)
-        }
-
-        const imgData = canvas.toDataURL('image/jpeg', 0.96)
-        jspdf.addImage(imgData, 'JPEG', 0, 0, widthMm, heightMm, undefined, 'FAST')
+        rasterPages.push({ jpgBytes: await canvasToJpgBytes(canvas, 0.96), pageW_mm: widthMm, pageH_mm: heightMm, textItems, srcW, srcH })
 
         canvas.width = 0
         canvas.height = 0
@@ -587,7 +584,7 @@ export async function wordToPdf(file, onProgress) {
       }
 
       cleanup()
-      return { data: jspdf.output('blob') }
+      return { data: await buildRasterWithTextPdf(rasterPages) }
     }
   } catch (err) {
     console.warn('Direct OOXML renderer encountered an issue, trying docx-preview fallback:', err)
@@ -660,7 +657,7 @@ export async function wordToPdf(file, onProgress) {
       const pages = Array.from(host.querySelectorAll('section.docx'))
 
       if (pages.length > 0) {
-        const jspdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' })
+        const rasterPages = []
         let pageIndex = 0
         const totalEstimated = pages.length
 
@@ -675,7 +672,6 @@ export async function wordToPdf(file, onProgress) {
           const isLandscape = pageW > pageH
           const baseW_mm = isLandscape ? 297 : 210
           const baseH_mm = isLandscape ? 210 : 297
-          const orientation = isLandscape ? 'landscape' : 'portrait'
 
           // Slice tall continuous sections if they exceed physical page height
           const sliceHeightPx = pageH > 100 ? pageH : Math.round(pageW * (baseH_mm / baseW_mm))
@@ -685,6 +681,7 @@ export async function wordToPdf(file, onProgress) {
             await tick()
             const yOffset = s * sliceHeightPx
             const currSliceH = Math.min(sliceHeightPx, scrollH - yOffset)
+            const textItems = collectDomTextItems(pageEl, yOffset, currSliceH, pageW)
 
             const canvas = await h2c(pageEl, {
               scale: 2, // 2x for high resolution text and borders
@@ -699,13 +696,8 @@ export async function wordToPdf(file, onProgress) {
               logging: false,
             })
 
-            if (pageIndex > 0) {
-              jspdf.addPage([baseW_mm, baseH_mm], orientation)
-            }
-
-            const imgData = canvas.toDataURL('image/jpeg', 0.95)
             const sliceHeightMm = (currSliceH / pageW) * baseW_mm
-            jspdf.addImage(imgData, 'JPEG', 0, 0, baseW_mm, Math.min(baseH_mm, sliceHeightMm), undefined, 'FAST')
+            rasterPages.push({ jpgBytes: await canvasToJpgBytes(canvas, 0.95), pageW_mm: baseW_mm, pageH_mm: baseH_mm, drawW_mm: baseW_mm, drawH_mm: Math.min(baseH_mm, sliceHeightMm), textItems, srcW: pageW, srcH: currSliceH })
 
             canvas.width = 0
             canvas.height = 0
@@ -715,7 +707,7 @@ export async function wordToPdf(file, onProgress) {
         }
 
         document.body.removeChild(host)
-        return { data: jspdf.output('blob') }
+        return { data: await buildRasterWithTextPdf(rasterPages) }
       }
 
       document.body.removeChild(host)
@@ -780,7 +772,7 @@ export async function wordToPdf(file, onProgress) {
   host.innerHTML += sanitizeHtmlFragment(html)
   document.body.appendChild(host)
 
-  const jspdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' })
+  const rasterPages = []
   try {
     await tick()
     const totalHeight = host.scrollHeight
@@ -790,13 +782,15 @@ export async function wordToPdf(file, onProgress) {
     for (let page = 0; page < pageCount; page++) {
       await tick()
       const yOffset = page * A4_PX_H
+      const sliceH = Math.min(A4_PX_H, totalHeight - yOffset)
+      const textItems = collectDomTextItems(host, yOffset, sliceH, A4_PX_W)
 
       const canvas = await h2c(host, {
         scale: 2,
         x: 0,
         y: yOffset,
         width: A4_PX_W,
-        height: Math.min(A4_PX_H, totalHeight - yOffset),
+        height: sliceH,
         windowWidth: A4_PX_W,
         backgroundColor: '#ffffff',
         useCORS: false,
@@ -804,11 +798,8 @@ export async function wordToPdf(file, onProgress) {
         logging: false,
       })
 
-      if (page > 0) jspdf.addPage()
-
-      const imgData = canvas.toDataURL('image/jpeg', 0.95)
       const sliceHeightMm = (canvas.height / 2) * MM_PER_PX
-      jspdf.addImage(imgData, 'JPEG', 0, 0, 210, sliceHeightMm, undefined, 'FAST')
+      rasterPages.push({ jpgBytes: await canvasToJpgBytes(canvas, 0.95), pageW_mm: 210, pageH_mm: 297, drawW_mm: 210, drawH_mm: sliceHeightMm, textItems, srcW: A4_PX_W, srcH: sliceH })
 
       canvas.width = 0; canvas.height = 0
       onProgress?.({ done: page + 1, total: pageCount })
@@ -816,50 +807,13 @@ export async function wordToPdf(file, onProgress) {
   } finally {
     document.body.removeChild(host)
   }
-  return { data: jspdf.output('blob') }
+  return { data: await buildRasterWithTextPdf(rasterPages) }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  2.  PPTX → PDF
-//      Strategy: JSZip to unpack .pptx → parse slide XML → build styled HTML
-//      slide frame → html2canvas → jsPDF landscape page per slide.
+//      Strategy: JSZip to unpack .pptx → parse slide XML → native pdf-lib vectors & text.
 // ─────────────────────────────────────────────────────────────────────────────
-
-/** Helper: calculate relative luminance of hex/rgb/rgba color */
-function getPptxLuminance(colorStr) {
-  if (!colorStr || colorStr === 'transparent') return 0
-  let hex = String(colorStr).trim()
-  if (hex.startsWith('rgba') || hex.startsWith('rgb')) {
-    const m = hex.match(/\d+/g)
-    if (m && m.length >= 3) {
-      const r = parseInt(m[0]) / 255
-      const g = parseInt(m[1]) / 255
-      const b = parseInt(m[2]) / 255
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b
-    }
-    return 0.5
-  }
-  hex = hex.replace('#', '')
-  if (hex.length === 3) {
-    hex = hex.split('').map(ch => ch + ch).join('')
-  }
-  if (hex.length !== 6) return 0.5
-  const r = parseInt(hex.slice(0, 2), 16) / 255
-  const g = parseInt(hex.slice(2, 4), 16) / 255
-  const b = parseInt(hex.slice(4, 6), 16) / 255
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-
-/** Helper: safely escape HTML characters */
-function escapePptxHtml(str) {
-  if (!str) return ''
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
 
 /** Parse PPTX slide XML into structured shapes and tables */
 function parsePptxSlideXml(xmlText, slideW = 9144000, slideH = 5143500) {
@@ -1049,144 +1003,8 @@ function parsePptxSlideXml(xmlText, slideW = 9144000, slideH = 5143500) {
   return { shapes, tables }
 }
 
-/** Render a parsed slide as an HTML string with dynamic high-contrast styling */
-function slideToHtml(slide, bgHex, canvasW = 1280, canvasH = 720) {
-  const isSlideBgDark = getPptxLuminance(bgHex || '#1a1a2e') < 0.45
-
-  let html = `<div style="
-    position:relative; width:${canvasW}px; height:${canvasH}px;
-    background:${bgHex || '#1a1a2e'};
-    overflow:hidden;
-    font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', 'Segoe UI Emoji', sans-serif;
-    box-sizing:border-box;
-  ">`
-
-  // Accent bar
-  html += `<div style="position:absolute;top:0;left:0;width:100%;height:6px;background:linear-gradient(90deg,#ea580c,#f97316);z-index:10;"></div>`
-
-  // 1. Render shapes
-  for (const shape of slide.shapes || []) {
-    if (!shape.paragraphs.length) continue
-
-    const isTitle = shape.phType === 'title' || shape.phType === 'ctrTitle'
-    const isSubtitle = shape.phType === 'subTitle'
-    const isFtr = shape.phType === 'ftr' || shape.phType === 'dt' || shape.phType === 'sldNum'
-
-    if (isFtr) continue
-
-    // Determine background & contrasting font color
-    let boxBg = shape.bgColor
-    let defaultTextColor
-    if (boxBg && boxBg !== 'transparent') {
-      const lum = getPptxLuminance(boxBg)
-      defaultTextColor = lum > 0.55 ? '#111827' : '#ffffff'
-    } else {
-      boxBg = isTitle ? 'rgba(0,0,0,0.45)' : (isSlideBgDark ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.85)')
-      defaultTextColor = isSlideBgDark ? '#ffffff' : '#111827'
-    }
-
-    const defaultFontSize = isTitle ? 32 : isSubtitle ? 22 : 14
-
-    const shapeHtml = shape.paragraphs.map(p => {
-      const alignMap = { l: 'left', c: 'center', r: 'right', j: 'justify' }
-      const align = alignMap[p.align] || 'left'
-      const paddingLeft = (p.indent || 0) * 16
-
-      const runsHtml = p.runs.map(r => {
-        if (!r.text) return ''
-        const fs = Math.max(9, Math.min(52, r.sz || defaultFontSize))
-        const c = r.color || defaultTextColor
-        let s = `font-size:${fs}px;color:${c};`
-        if (r.bold || isTitle) s += 'font-weight:700;'
-        if (r.italic) s += 'font-style:italic;'
-        return `<span style="${s}">${escapePptxHtml(r.text)}</span>`
-      }).join('')
-
-      return `<p dir="auto" style="margin:0 0 6px;padding-left:${paddingLeft}px;text-align:${align};line-height:1.35;word-break:break-word;overflow-wrap:break-word;">${runsHtml}</p>`
-    }).join('')
-
-    const padding = isTitle ? '14px 20px' : '12px 16px'
-    const radius = isTitle ? '8px' : '6px'
-    const borderStyle = shape.borderColor
-      ? `border:1px solid ${shape.borderColor};`
-      : isTitle
-        ? 'border-left:4px solid #ea580c;'
-        : (isSlideBgDark && (!shape.bgColor || shape.bgColor === 'transparent') ? 'border:1px solid rgba(255,255,255,0.1);' : '')
-
-    html += `<div style="
-      position:absolute;
-      left:${shape.x}%; top:${shape.y}%;
-      width:${shape.cx}%; min-height:${shape.cy}%;
-      max-width:${shape.cx}%;
-      background:${boxBg};
-      padding:${padding};
-      border-radius:${radius};
-      box-sizing:border-box;
-      overflow:hidden;
-      ${borderStyle}
-    ">${shapeHtml}</div>`
-  }
-
-  // 2. Render tables
-  for (const tbl of slide.tables || []) {
-    let rowsHtml = ''
-    tbl.rows.forEach(row => {
-      let cellsHtml = ''
-      row.cells.forEach(cell => {
-        const cellBg = cell.cellBg || (row.isHeader
-          ? (isSlideBgDark ? '#1e293b' : '#e2e8f0')
-          : (isSlideBgDark ? 'rgba(30,41,59,0.7)' : '#ffffff'))
-        const cellLum = getPptxLuminance(cellBg)
-        const cellDefaultColor = cellLum > 0.55 ? '#111827' : '#ffffff'
-
-        const cellContent = cell.paragraphs.map(p => {
-          const alignMap = { l: 'left', c: 'center', r: 'right', j: 'justify' }
-          const align = alignMap[p.align] || 'left'
-          const runsHtml = p.runs.map(r => {
-            const c = r.color || cellDefaultColor
-            const fs = Math.max(9, Math.min(16, r.sz || 12))
-            let s = `font-size:${fs}px;color:${c};`
-            if (r.bold || row.isHeader) s += 'font-weight:700;'
-            if (r.italic) s += 'font-style:italic;'
-            return `<span style="${s}">${escapePptxHtml(r.text)}</span>`
-          }).join('')
-          return `<div dir="auto" style="text-align:${align};line-height:1.35;word-break:break-word;">${runsHtml}</div>`
-        }).join('')
-
-        const tag = row.isHeader ? 'th' : 'td'
-        cellsHtml += `<${tag} style="
-          padding:10px 14px;
-          background:${cellBg};
-          border:1px solid ${isSlideBgDark ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.12)'};
-          text-align:left;
-          vertical-align:middle;
-        ">${cellContent}</${tag}>`
-      })
-      rowsHtml += `<tr>${cellsHtml}</tr>`
-    })
-
-    html += `<div style="
-      position:absolute;
-      left:${tbl.x}%; top:${tbl.y}%;
-      width:${tbl.cx}%; max-width:${tbl.cx}%;
-      box-sizing:border-box;
-      overflow:hidden;
-      border-radius:8px;
-      border:1px solid ${isSlideBgDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.15)'};
-      box-shadow:0 4px 6px -1px rgba(0,0,0,0.1);
-    ">
-      <table style="width:100%; border-collapse:collapse; font-size:12px;">
-        ${rowsHtml}
-      </table>
-    </div>`
-  }
-
-  html += '</div>'
-  return html
-}
-
 export async function pptxToPdf(file, onProgress) {
-  const [jsPDF, h2c, JSZip] = await Promise.all([loadJsPDF(), loadHtml2Canvas(), loadJSZip()])
+  const [JSZip, { renderPptxSlidesToPdf }] = await Promise.all([loadJSZip(), loadNativePdf()])
 
   const arrayBuf = await toArrayBuffer(file)
   const zip = await JSZip.loadAsync(arrayBuf)
@@ -1231,53 +1049,14 @@ export async function pptxToPdf(file, onProgress) {
     }
   } catch (_) {}
 
-  const aspect = slideW / slideH
-  const SLIDE_W = 1280
-  const SLIDE_H = Math.round(1280 / aspect)
-  const pageW_mm = SLIDE_W * 0.2646
-  const pageH_mm = SLIDE_H * 0.2646
-  const orientation = aspect >= 1 ? 'landscape' : 'portrait'
-
-  const jspdf = new jsPDF({ unit: 'mm', format: [pageW_mm, pageH_mm], orientation })
-
-  // Offscreen container
-  const host = document.createElement('div')
-  host.style.cssText = `position:fixed;top:-9999px;left:-9999px;width:${SLIDE_W}px;height:${SLIDE_H}px;overflow:hidden;`
-  document.body.appendChild(host)
-
-  try {
-    for (let i = 0; i < slideFiles.length; i++) {
-      await tick()
-      const xmlText = await zip.files[slideFiles[i]].async('string')
-      const slide = parsePptxSlideXml(xmlText, slideW, slideH)
-
-      // Slide-level background
-      let slideBg = globalBg
-
-      host.innerHTML = sanitizeHtmlFragment(slideToHtml(slide, slideBg, SLIDE_W, SLIDE_H))
-
-      const canvas = await h2c(host, {
-        scale: 1.5,
-        width: SLIDE_W,
-        height: SLIDE_H,
-        backgroundColor: slideBg,
-        useCORS: false,
-        allowTaint: false,
-        logging: false,
-      })
-
-      if (i > 0) jspdf.addPage([pageW_mm, pageH_mm], orientation)
-
-      const imgData = canvas.toDataURL('image/jpeg', 0.92)
-      jspdf.addImage(imgData, 'JPEG', 0, 0, pageW_mm, pageH_mm, undefined, 'FAST')
-
-      canvas.width = 0; canvas.height = 0
-      onProgress?.({ done: i + 1, total: slideFiles.length })
-    }
-  } finally {
-    document.body.removeChild(host)
+  const slides = []
+  for (let i = 0; i < slideFiles.length; i++) {
+    await tick()
+    const xmlText = await zip.files[slideFiles[i]].async('string')
+    slides.push(parsePptxSlideXml(xmlText, slideW, slideH))
   }
-  return { data: jspdf.output('blob') }
+
+  return { data: await renderPptxSlidesToPdf(slides, { slideW, slideH, globalBg, onProgress }) }
 }
 
 
@@ -1303,17 +1082,6 @@ const EXCEL_ERROR_CODES = {
   0x24: '#NUM!',
   0x2a: '#N/A',
   0x2b: '#GETTING_DATA'
-}
-
-/** Helper: safely escape HTML characters */
-function escapeXlsxHtml(str) {
-  if (str === null || str === undefined) return ''
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
 }
 
 /** Check if text contains RTL scripts (Arabic or Hebrew) */
@@ -1618,155 +1386,8 @@ function analyzeWorksheet(ws) {
   return { range, numRows, numCols, titleBanner, headerRowIdx }
 }
 
-/** Render a single page HTML string for a worksheet slice */
-function renderSheetPageHtml({
-  sheetName,
-  titleBanner,
-  isFirstPage,
-  pageNum,
-  totalPages,
-  colIndices,
-  headerRow,
-  dataRows,
-  colWidthsPct,
-  tileLabel,
-  totalCols,
-  totalDataRows
-}) {
-  const colCount = colIndices.length
-  const cellFont = colCount > 24 ? 6.5 : colCount > 16 ? 7.5 : colCount > 12 ? 8.5 : 10
-  const cellPadH = colCount > 16 ? 3 : colCount > 12 ? 5 : 8
-  const thPad = colCount > 16 ? '6px 3px' : '8px 10px'
-
-  // Build <th> headers
-  const ths = colIndices.map((colIdx, i) => {
-    const text = escapeXlsxHtml(headerRow[colIdx] || '')
-    const isNum = isNumericStr(text)
-    const align = isNum ? 'right' : 'center'
-    const w = colWidthsPct[i]
-    return `<th style="
-      background: #1e293b;
-      color: #ffffff;
-      font-weight: 700;
-      font-size: ${cellFont}px;
-      line-height: 1.3;
-      padding: ${thPad};
-      text-transform: uppercase;
-      letter-spacing: ${colCount > 16 ? '0px' : '0.3px'};
-      border: 1px solid #334155;
-      text-align: ${align};
-      width: ${w}%;
-      box-sizing: border-box;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    ">${text}</th>`
-  }).join('')
-
-  // Build <tr> rows
-  const trs = dataRows.map((row, rIdx) => {
-    const rowBg = rIdx % 2 === 1 ? '#f8fafc' : '#ffffff'
-    const tds = colIndices.map((colIdx, i) => {
-      const rawVal = row[colIdx] || ''
-      const text = String(rawVal).trim()
-      const isRtl = isRtlText(text)
-      const isNum = isNumericStr(text)
-      const w = colWidthsPct[i]
-
-      let align = isRtl ? 'right' : isNum ? 'right' : 'left'
-      let cellInnerHtml = escapeXlsxHtml(text)
-
-      // Status pill badges
-      if (/^(APPROVED|PASS|VALID|VERIFIED)$/i.test(text)) {
-        align = 'center'
-        cellInnerHtml = `<span style="background: #dcfce7; color: #15803d; font-weight: 700; padding: 2px 8px; border-radius: 12px; font-size: 9.5px; display: inline-block;">${escapeXlsxHtml(text)}</span>`
-      } else if (/^(UNDER_REVIEW|PENDING|WARNING)$/i.test(text)) {
-        align = 'center'
-        cellInnerHtml = `<span style="background: #fef3c7; color: #b45309; font-weight: 700; padding: 2px 8px; border-radius: 12px; font-size: 9.5px; display: inline-block;">${escapeXlsxHtml(text)}</span>`
-      } else if (/^(#DIV\/0!|#REF!|#VALUE!|#N\/A|#NAME\?|#NUM!|#NULL!|#ERR|ERROR|FAIL|INVALID)$/i.test(text)) {
-        align = 'center'
-        cellInnerHtml = `<span style="background: #fee2e2; color: #b91c1c; font-weight: 700; padding: 2px 8px; border-radius: 12px; font-size: 9.5px; display: inline-block;">${escapeXlsxHtml(text)}</span>`
-      } else if (isRtl) {
-        cellInnerHtml = `<span dir="rtl" style="direction: rtl; unicode-bidi: embed;">${escapeXlsxHtml(text)}</span>`
-      }
-
-      const fontFam = isNum ? 'font-variant-numeric: tabular-nums;' : ''
-
-      return `<td style="
-        padding: 5px ${cellPadH}px;
-        border: 1px solid #e2e8f0;
-        background: ${rowBg};
-        text-align: ${align};
-        font-size: ${cellFont}px;
-        color: #1e293b;
-        width: ${w}%;
-        box-sizing: border-box;
-        ${fontFam}
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      ">${cellInnerHtml}</td>`
-    }).join('')
-
-    return `<tr>${tds}</tr>`
-  }).join('')
-
-  // Header Banner or continuation header
-  let topHeaderHtml = ''
-  if (isFirstPage && titleBanner) {
-    topHeaderHtml = `
-      <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); color: #ffffff; border-radius: 6px; padding: 10px 16px; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 2px 4px rgba(0,0,0,0.06);">
-        <div style="font-size: 12.5px; font-weight: 700; letter-spacing: 0.3px; line-height: 1.3;">${escapeXlsxHtml(titleBanner)}</div>
-        <div style="font-size: 10px; background: rgba(255,255,255,0.18); padding: 3px 10px; border-radius: 12px; font-weight: 600; white-space: nowrap; margin-left: 12px;">${escapeXlsxHtml(sheetName)}</div>
-      </div>`
-  } else {
-    topHeaderHtml = `
-      <div style="display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1.5px solid #e2e8f0;">
-        <div style="font-size: 12px; font-weight: 700; color: #0f172a;">
-          ${escapeXlsxHtml(titleBanner || sheetName)}
-          <span style="font-size: 10px; font-weight: 500; color: #64748b; margin-left: 6px;">(Continued)</span>
-        </div>
-        <div style="font-size: 10px; font-weight: 600; color: #475569; background: #f1f5f9; padding: 2px 8px; border-radius: 6px;">
-          ${escapeXlsxHtml(tileLabel || sheetName)}
-        </div>
-      </div>`
-  }
-
-  return `
-    <div style="
-      width: 1122px;
-      height: 794px;
-      box-sizing: border-box;
-      padding: 24px 32px;
-      background: #ffffff;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
-      color: #1e293b;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      overflow: hidden;
-    ">
-      <div>
-        ${topHeaderHtml}
-        <table style="width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 2px;">
-          <thead>
-            <tr>${ths}</tr>
-          </thead>
-          <tbody>
-            ${trs}
-          </tbody>
-        </table>
-      </div>
-
-      <div style="display: flex; justify-content: space-between; align-items: center; padding-top: 8px; border-top: 1px solid #e2e8f0; font-size: 9.5px; color: #64748b;">
-        <span><strong>${escapeXlsxHtml(sheetName)}</strong> &bull; ${totalDataRows} rows &times; ${totalCols} cols ${tileLabel ? '&bull; ' + escapeXlsxHtml(tileLabel) : ''}</span>
-        <span>Page ${pageNum} of ${totalPages}</span>
-      </div>
-    </div>`
-}
-
 export async function xlsxToPdf(file, onProgress) {
-  const [jsPDF, h2c] = await Promise.all([loadJsPDF(), loadHtml2Canvas()])
+  const { PDFDocument, createFontPool, renderXlsxPageNative } = await loadNativePdf()
 
   const arrayBuf = await toArrayBuffer(file)
   const wb = XLSX.read(arrayBuf, {
@@ -1780,169 +1401,95 @@ export async function xlsxToPdf(file, onProgress) {
   const sheetNames = wb.SheetNames
   if (!sheetNames.length) throw new Error('No sheets found in workbook.')
 
-  // Prepare landscape A4 PDF: 297mm x 210mm
-  const PAGE_W_MM = 297
-  const PAGE_H_MM = 210
-  const jspdf = new jsPDF({ unit: 'mm', format: [PAGE_W_MM, PAGE_H_MM], orientation: 'landscape' })
+  const pdfDoc = await PDFDocument.create()
+  const pool = await createFontPool(pdfDoc)
 
-  // Offscreen rendering host
-  const host = document.createElement('div')
-  host.style.cssText = 'position: fixed; top: 0; left: -99999px; z-index: -1000; pointer-events: none; width: 1122px; background: #ffffff;'
-  document.body.appendChild(host)
+  for (let si = 0; si < sheetNames.length; si++) {
+    await tick()
+    const sheetName = sheetNames[si]
+    const ws = wb.Sheets[sheetName]
+    if (!ws || !ws['!ref']) continue
 
-  let globalPageCount = 0
+    const { range, numCols, titleBanner, headerRowIdx } = analyzeWorksheet(ws)
 
-  try {
-    for (let si = 0; si < sheetNames.length; si++) {
-      await tick()
-      const sheetName = sheetNames[si]
-      const ws = wb.Sheets[sheetName]
-      if (!ws || !ws['!ref']) continue
+    const headerRow = []
+    const colLengths = new Array(numCols).fill(8)
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const cIdx = c - range.s.c
+      const cell = ws[XLSX.utils.encode_cell({ r: headerRowIdx, c })]
+      const val = fmtCell(cell, ws)
+      headerRow[cIdx] = val || `Column ${cIdx + 1}`
+      colLengths[cIdx] = Math.max(colLengths[cIdx], String(headerRow[cIdx]).length)
+    }
 
-      const { range, numRows, numCols, titleBanner, headerRowIdx } = analyzeWorksheet(ws)
+    const dataRows = []
+    for (let r = range.s.r; r <= range.e.r; r++) {
+      if (titleBanner && r < headerRowIdx) continue
+      if (r === headerRowIdx) continue
 
-      // Extract Header Row values
-      const headerRow = []
-      const colLengths = new Array(numCols).fill(8)
+      let hasData = false
+      const row = []
       for (let c = range.s.c; c <= range.e.c; c++) {
         const cIdx = c - range.s.c
-        const cell = ws[XLSX.utils.encode_cell({ r: headerRowIdx, c })]
+        const cell = ws[XLSX.utils.encode_cell({ r, c })]
         const val = fmtCell(cell, ws)
-        headerRow[cIdx] = val || `Column ${cIdx + 1}`
-        colLengths[cIdx] = Math.max(colLengths[cIdx], String(headerRow[cIdx]).length)
+        row[cIdx] = val
+        if (val && String(val).trim().length > 0) hasData = true
+        colLengths[cIdx] = Math.max(colLengths[cIdx], String(val || '').length)
       }
-
-      // Extract Data Rows (skip title row and header row)
-      const dataRows = []
-      for (let r = range.s.r; r <= range.e.r; r++) {
-        // Skip title row and header row
-        if (titleBanner && r < headerRowIdx) continue
-        if (r === headerRowIdx) continue
-
-        let hasData = false
-        const row = []
-        for (let c = range.s.c; c <= range.e.c; c++) {
-          const cIdx = c - range.s.c
-          const cell = ws[XLSX.utils.encode_cell({ r, c })]
-          const val = fmtCell(cell, ws)
-          row[cIdx] = val
-          if (val && String(val).trim().length > 0) hasData = true
-          colLengths[cIdx] = Math.max(colLengths[cIdx], String(val || '').length)
-        }
-        if (hasData) {
-          dataRows.push(row)
-        }
-      }
-
-      // Keep all columns on a single page width so 1 sheet = 1 page horizontally
-      const colChunks = [Array.from({ length: numCols }, (_, i) => i)]
-
-      // Determine vertical row pagination: ~24 rows on first page with banner, ~25 on continuation pages
-      const ROWS_PER_FIRST_PAGE = titleBanner ? 24 : 25
-      const ROWS_PER_SUB_PAGE = 25
-
-      // Build pages for this sheet
-      for (let ci = 0; ci < colChunks.length; ci++) {
-        const colIndices = colChunks[ci]
-        const tileLabel = colChunks.length > 1
-          ? `Columns ${colIndices[0] + 1}–${colIndices[colIndices.length - 1] + 1} of ${numCols}`
-          : ''
-
-        // Calculate proportional widths for this column chunk
-        const chunkWeights = colIndices.map(cIdx => Math.min(Math.max(colLengths[cIdx] * 1.8, 12), 45))
-        const totalWeight = chunkWeights.reduce((a, b) => a + b, 0)
-        const colWidthsPct = chunkWeights.map(w => ((w / totalWeight) * 100).toFixed(2))
-
-        let rStart = 0
-        let sheetPageIdx = 0
-        const totalRows = Math.max(dataRows.length, 1)
-
-        while (rStart < totalRows) {
-          await tick()
-          const isFirstPage = sheetPageIdx === 0
-          const pageSize = isFirstPage ? ROWS_PER_FIRST_PAGE : ROWS_PER_SUB_PAGE
-          const rEnd = Math.min(rStart + pageSize, totalRows)
-          const sliceRows = dataRows.length > 0 ? dataRows.slice(rStart, rEnd) : [new Array(numCols).fill('')]
-
-          sheetPageIdx++
-          globalPageCount++
-
-          // Render HTML page
-          host.innerHTML = sanitizeHtmlFragment(renderSheetPageHtml({
-            sheetName,
-            titleBanner,
-            isFirstPage,
-            pageNum: sheetPageIdx,
-            totalPages: totalRows <= ROWS_PER_FIRST_PAGE ? 1 : 1 + Math.ceil((totalRows - ROWS_PER_FIRST_PAGE) / ROWS_PER_SUB_PAGE),
-            colIndices,
-            headerRow,
-            dataRows: sliceRows,
-            colWidthsPct,
-            tileLabel,
-            totalCols: numCols,
-            totalDataRows: dataRows.length
-          }))
-
-          // Offscreen font readiness check
-          if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
-            await document.fonts.ready
-          }
-
-          // Capture via html2canvas with sharp 1.6x scaling
-          const pageEl = host.firstElementChild || host
-          const canvas = await h2c(pageEl, {
-            scale: 1.6,
-            width: 1122,
-            height: 794,
-            backgroundColor: '#ffffff',
-            useCORS: true,
-            logging: false,
-          })
-
-          if (globalPageCount > 1) {
-            jspdf.addPage([PAGE_W_MM, PAGE_H_MM], 'landscape')
-          }
-
-          const imgData = canvas.toDataURL('image/jpeg', 0.94)
-          jspdf.addImage(imgData, 'JPEG', 0, 0, PAGE_W_MM, PAGE_H_MM, undefined, 'FAST')
-
-          // Overlay invisible selectable text layer so PDF-to-Excel works natively without OCR
-          const hostRect = pageEl.getBoundingClientRect()
-          if (hostRect.width > 0 && hostRect.height > 0 && typeof document.createTreeWalker === 'function') {
-            const sx = PAGE_W_MM / hostRect.width, sy = PAGE_H_MM / hostRect.height
-            const walker = document.createTreeWalker(pageEl, NodeFilter.SHOW_TEXT)
-            let node
-            while ((node = walker.nextNode())) {
-              const txt = node.nodeValue?.trim()
-              if (!txt) continue
-              const range = document.createRange()
-              range.selectNodeContents(node)
-              const r = range.getBoundingClientRect()
-              if (r.width <= 0 || r.height <= 0) continue
-              const cs = getComputedStyle(node.parentElement)
-              const fs = parseFloat(cs.fontSize) || 11
-              const isBold = cs.fontWeight === 'bold' || parseInt(cs.fontWeight, 10) >= 600
-              jspdf.setFont('helvetica', isBold ? 'bold' : 'normal')
-              jspdf.setFontSize(Math.max(4, Math.min(fs * sy * 2.83465, 24)))
-              jspdf.text(txt, (r.left - hostRect.left) * sx, (r.bottom - hostRect.top) * sy, { renderingMode: 'invisible', baseline: 'bottom' })
-            }
-          }
-
-          canvas.width = 0
-          canvas.height = 0
-
-          rStart = rEnd
-          onProgress?.({ done: si + 1, total: sheetNames.length })
-        }
-      }
+      if (hasData) dataRows.push(row)
     }
-  } finally {
-    if (host.parentNode) {
-      document.body.removeChild(host)
+
+    const colChunks = [Array.from({ length: numCols }, (_, i) => i)]
+    const ROWS_PER_FIRST_PAGE = titleBanner ? 24 : 25
+    const ROWS_PER_SUB_PAGE = 25
+
+    for (let ci = 0; ci < colChunks.length; ci++) {
+      const colIndices = colChunks[ci]
+      const tileLabel = colChunks.length > 1
+        ? `Columns ${colIndices[0] + 1}–${colIndices[colIndices.length - 1] + 1} of ${numCols}`
+        : ''
+
+      const chunkWeights = colIndices.map(cIdx => Math.min(Math.max(colLengths[cIdx] * 1.8, 12), 45))
+      const totalWeight = chunkWeights.reduce((a, b) => a + b, 0)
+      const colWidthsPct = chunkWeights.map(w => ((w / totalWeight) * 100).toFixed(2))
+
+      let rStart = 0
+      let sheetPageIdx = 0
+      const totalRows = Math.max(dataRows.length, 1)
+
+      while (rStart < totalRows) {
+        await tick()
+        const isFirstPage = sheetPageIdx === 0
+        const pageSize = isFirstPage ? ROWS_PER_FIRST_PAGE : ROWS_PER_SUB_PAGE
+        const rEnd = Math.min(rStart + pageSize, totalRows)
+        const sliceRows = dataRows.length > 0 ? dataRows.slice(rStart, rEnd) : [new Array(numCols).fill('')]
+
+        sheetPageIdx++
+        await renderXlsxPageNative(pdfDoc, pool, {
+          sheetName,
+          titleBanner,
+          isFirstPage,
+          pageNum: sheetPageIdx,
+          totalPages: totalRows <= ROWS_PER_FIRST_PAGE ? 1 : 1 + Math.ceil((totalRows - ROWS_PER_FIRST_PAGE) / ROWS_PER_SUB_PAGE),
+          colIndices,
+          headerRow,
+          dataRows: sliceRows,
+          colWidthsPct,
+          tileLabel,
+          totalCols: numCols,
+          totalDataRows: dataRows.length,
+          isNumericStr,
+          isRtlText,
+        })
+
+        rStart = rEnd
+        onProgress?.({ done: si + 1, total: sheetNames.length })
+      }
     }
   }
 
-  return { data: jspdf.output('blob') }
+  return { data: new Blob([await pdfDoc.save({ useObjectStreams: true })], { type: 'application/pdf' }) }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1961,7 +1508,7 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
     baseUrl = '',
   } = options
 
-  const [jsPDF, h2c] = await Promise.all([loadJsPDF(), loadHtml2Canvas()])
+  const [h2c, { collectDomTextItems, canvasToJpgBytes, buildRasterWithTextPdf }] = await Promise.all([loadHtml2Canvas(), loadNativePdf()])
 
   const htmlText = typeof fileOrHtml === 'string'
     ? fileOrHtml
@@ -2036,7 +1583,7 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
   `
   document.body.appendChild(iframe)
 
-  let jspdf
+  const rasterPages = []
   try {
     const iDoc = iframe.contentDocument || iframe.contentWindow?.document
     if (!iDoc) {
@@ -2089,6 +1636,7 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
     const totalHeight = Math.max(body.scrollHeight, body.offsetHeight)
     iframe.style.height = `${Math.max(VP_H, totalHeight)}px`
     await tick()
+    const textItems = collectDomTextItems(iDoc.documentElement, 0, totalHeight, VP_W)
 
     const canvas = await h2c(iDoc.documentElement, {
       scale: 2,
@@ -2107,21 +1655,14 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
       foreignObjectRendering: false,
     })
 
-    const totalHeightMm = (totalHeight / VP_W) * printW_mm + (marginMm * 2)
-    jspdf = new jsPDF({
-      unit: 'mm',
-      format: [pageW_mm, Math.max(50, totalHeightMm)],
-      orientation: isLandscape ? 'landscape' : 'portrait'
-    })
-
-    const imgData = canvas.toDataURL('image/jpeg', 0.95)
-    jspdf.addImage(imgData, 'JPEG', marginMm, marginMm, printW_mm, (totalHeight / VP_W) * printW_mm, undefined, 'FAST')
+    const drawH_mm = (totalHeight / VP_W) * printW_mm
+    const totalHeightMm = drawH_mm + (marginMm * 2)
+    rasterPages.push({ jpgBytes: await canvasToJpgBytes(canvas, 0.95), pageW_mm, pageH_mm: Math.max(50, totalHeightMm), drawW_mm: printW_mm, drawH_mm, marginMm, textItems, srcW: VP_W, srcH: totalHeight })
     canvas.width = 0; canvas.height = 0
     onProgress?.({ done: 1, total: 1 })
   }
   // Case B: Discrete page elements detected
   else if (pageElements.length > 0) {
-    jspdf = new jsPDF({ unit: 'mm', format: [pageW_mm, pageH_mm], orientation: isLandscape ? 'landscape' : 'portrait' })
     const totalPages = pageElements.length
     const origDisplays = pageElements.map(el => el.style.display || '')
 
@@ -2145,6 +1686,7 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
       await tick()
       const el = pageElements[i]
       el.style.display = origDisplays[i] || 'block'
+      const textItems = collectDomTextItems(el, 0, VP_H, VP_W)
 
       const canvas = await h2c(el, {
         scale: 2,
@@ -2163,9 +1705,7 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
 
       el.style.display = 'none'
 
-      if (i > 0) jspdf.addPage([pageW_mm, pageH_mm], isLandscape ? 'landscape' : 'portrait')
-      const imgData = canvas.toDataURL('image/jpeg', 0.95)
-      jspdf.addImage(imgData, 'JPEG', marginMm, marginMm, printW_mm, printH_mm, undefined, 'FAST')
+      rasterPages.push({ jpgBytes: await canvasToJpgBytes(canvas, 0.95), pageW_mm, pageH_mm, drawW_mm: printW_mm, drawH_mm: printH_mm, marginMm, textItems, srcW: VP_W, srcH: VP_H })
 
       canvas.width = 0
       canvas.height = 0
@@ -2173,7 +1713,6 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
     }
   } else {
     // Case C: Fallback continuous document slicing
-    jspdf = new jsPDF({ unit: 'mm', format: [pageW_mm, pageH_mm], orientation: isLandscape ? 'landscape' : 'portrait' })
     const body = iDoc.body || iDoc.documentElement
     const totalHeight = Math.max(body.scrollHeight, body.offsetHeight)
     // Subtract buffer to prevent subpixel rounding from spawning an empty trailing page
@@ -2183,13 +1722,16 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
 
     for (let page = 0; page < pageCount; page++) {
       await tick()
+      const yOffset = page * VP_H
+      const sliceH = Math.min(VP_H, totalHeight - yOffset)
+      const textItems = collectDomTextItems(iDoc.documentElement, yOffset, sliceH, VP_W)
 
       const canvas = await h2c(iDoc.documentElement, {
         scale: 2,
         x: 0,
-        y: page * VP_H,
+        y: yOffset,
         width: VP_W,
-        height: Math.min(VP_H, totalHeight - page * VP_H),
+        height: sliceH,
         windowWidth: VP_W,
         windowHeight: Math.max(VP_H, totalHeight),
         scrollX: 0,
@@ -2201,11 +1743,9 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
         foreignObjectRendering: false,
       })
 
-      if (page > 0) jspdf.addPage([pageW_mm, pageH_mm], isLandscape ? 'landscape' : 'portrait')
-      const imgData = canvas.toDataURL('image/jpeg', 0.95)
       const sliceH_px = canvas.height / 2
       const sliceH_mm = Math.min(printH_mm, (sliceH_px / VP_W) * printW_mm)
-      jspdf.addImage(imgData, 'JPEG', marginMm, marginMm, printW_mm, sliceH_mm, undefined, 'FAST')
+      rasterPages.push({ jpgBytes: await canvasToJpgBytes(canvas, 0.95), pageW_mm, pageH_mm, drawW_mm: printW_mm, drawH_mm: sliceH_mm, marginMm, textItems, srcW: VP_W, srcH: sliceH })
 
       canvas.width = 0
       canvas.height = 0
@@ -2216,7 +1756,7 @@ export async function htmlToPdf(fileOrHtml, onProgress, options = {}) {
     document.body.removeChild(iframe)
   }
 
-  return { data: jspdf.output('blob') }
+  return { data: await buildRasterWithTextPdf(rasterPages) }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

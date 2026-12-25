@@ -12,6 +12,7 @@ import {
 import { extractNativeLines, isNativeGood, getPageImageRects } from '../utils/nativeText'
 import { overlap } from '../utils/ocrPostProcess'
 import { reconcileDocumentHeadersFooters } from '../utils/ocrLayoutAnalysis'
+import { attachOcrLineColors } from '../utils/colorSample'
 
 /**
  * 100% client-side. Per page:
@@ -233,6 +234,7 @@ export default function OCRToolPage({
           } else {
             ocrLines = rawOcr
           }
+          attachOcrLineColors(ctx, width, height, ocrLines)
           if (existingMode === 'redo' && outputMode === 'searchable') {
             const jpgBlob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.92))
             if (jpgBlob) redoneImageBytes = new Uint8Array(await jpgBlob.arrayBuffer())
@@ -326,7 +328,7 @@ export default function OCRToolPage({
   const hasResult = !!(extractedText || searchablePdfUrl)
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--bg)', display: 'flex', flexDirection: 'column' }}>
+    <div className="tp-page-root" style={{ minHeight: '100vh', background: 'var(--bg)', display: 'flex', flexDirection: 'column' }}>
       <TopBar onBack={onBack} title="⌕ OCR PDF"
         subtitle="Make scanned PDFs searchable or extract text — entirely in your browser"
         dark={dark} onToggleTheme={onToggleTheme} onGoHome={onGoHome}
@@ -342,10 +344,10 @@ export default function OCRToolPage({
           subtitle="or click to browse — OCR runs in your browser"
         />
       ) : (
-      <div style={{ display: 'flex', flex: 1, height: 'calc(100vh - 52px)', overflow: 'hidden' }}>
+      <div className="tp-split-wrap" style={{ display: 'flex', flex: 1, height: 'calc(100vh - 52px)', overflow: 'hidden' }}>
 
         {/* ── Sidebar ── */}
-        <div style={{ width: '340px', flexShrink: 0, borderRight: '1px solid var(--border)', overflowY: 'auto', padding: '18px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div className="tp-controls-panel" style={{ width: '340px', flexShrink: 0, borderRight: '1px solid var(--border)', overflowY: 'auto', padding: '18px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
 
           {!file ? (
             <div {...getRootProps()} style={{ background: isDragActive ? 'rgba(234,88,12,0.08)' : 'var(--bg2)', border: `2px dashed ${isDragActive ? 'var(--accent)' : 'var(--border)'}`, borderRadius: '12px', padding: '30px 20px', textAlign: 'center', cursor: 'pointer' }}>
@@ -433,7 +435,7 @@ export default function OCRToolPage({
         </div>
 
         {/* ── Right Panel ── */}
-        <div style={{ flex: 1, background: 'var(--bg3)', display: 'flex', flexDirection: 'column', padding: hasResult ? '18px 24px' : '32px', overflowY: 'auto' }}>
+        <div className="tp-preview-panel tp-preview-body" style={{ flex: 1, background: 'var(--bg3)', display: 'flex', flexDirection: 'column', padding: hasResult ? '18px 24px' : '32px', overflowY: 'auto' }}>
           {hasResult ? (
             <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>

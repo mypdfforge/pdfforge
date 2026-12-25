@@ -960,9 +960,20 @@ export async function buildSearchablePdf(originalPdfBytes, pagesResults, onProgr
       const W = Math.hypot(vx, vy)
       const H = Math.hypot(TL[0] - BL[0], TL[1] - BL[1])
       if (W < 1 || H < 1) continue
-      const cos = vx / W
-      const sin = vy / W
-      const size = Math.max(3, Math.min(H * 0.8, 48))
+      let cos = vx / W
+      let sin = vy / W
+      let baseX = BL[0], baseY = BL[1], spanX = vx, spanY = vy
+      // Snap sub-2° OCR box jitter to horizontal so editors don't reject lines as rotated.
+      if (Math.abs(sin) < 0.035 && cos > 0) {
+        cos = 1; sin = 0
+        baseY = (BL[1] + BR[1]) / 2
+        spanX = W; spanY = 0
+      }
+      // Position at typographic baseline (~19% up from box bottom) so extracted ascent/descent covers [BL, TL].
+      const size = Math.max(3, Math.min(H * 0.92, 48))
+      const lift = H * 0.19
+      baseX += -sin * lift
+      baseY += cos * lift
 
       // Break segmented runs into word-or-script chunks so horizontal alignment tracks widths cleanly
       const runWidths = seg.runs.map(r => safeWidth(r.f, r.text, 10))
@@ -979,11 +990,13 @@ export async function buildSearchablePdf(originalPdfBytes, pagesResults, onProgr
         const natural = safeWidth(r.f, r.text, size)
         if (natural <= 0) return
         const tz = Math.max(40, Math.min(250, (runW / natural) * 100))
-        const x = BL[0] + start * vx
-        const y = BL[1] + start * vy
+        const x = baseX + start * spanX
+        const y = baseY + start * spanY
+        const fg = Array.isArray(line.fgColor) && line.fgColor.length === 3 ? line.fgColor : null
         try {
+          ops.push(op('BT'))
+          if (fg) ops.push(op('rg', num(fg[0]), num(fg[1]), num(fg[2])))
           ops.push(
-            op('BT'),
             op('Tf', PDFName.of(keyOf(r.f)), num(size)),
             op('Tz', num(tz)),
             op('Tm', num(cos), num(sin), num(-sin), num(cos), num(x), num(y)),

@@ -46,6 +46,21 @@ export async function saveDoc(id: string, doc: DocState, edits: number): Promise
     gm.onsuccess = () => { meta = gm.result; done() }; gd.onsuccess = () => { rec = gd.result; done() }
   })
 }
+export async function replaceProjectSource(id: string, bytes: Uint8Array, doc: DocState): Promise<void> {
+  await run(['meta', 'docs', 'src'], 'readwrite', (tx) => {
+    const m = tx.objectStore('meta'), d = tx.objectStore('docs'), s = tx.objectStore('src')
+    const gm = m.get(id), gd = d.get(id)
+    let have = 0, meta: any, rec: any
+    const done = () => {
+      if (++have < 2 || !meta || !rec) return
+      m.put({ ...meta, updatedAt: Date.now(), size: bytes.length, pages: doc.pages.length, edits: 0, name: doc.name })
+      d.put({ ...rec, doc })
+      s.put({ id, bytes: bytes.slice().buffer })
+    }
+    gm.onsuccess = () => { meta = gm.result; done() }
+    gd.onsuccess = () => { rec = gd.result; done() }
+  })
+}
 export async function addVersion(id: string, label: string, doc: DocState): Promise<Version[]> {
   const rec: any = await run(['docs'], 'readonly', (tx) => tx.objectStore('docs').get(id))
   const versions: Version[] = [{ id: uid(), label, at: Date.now(), doc }, ...(rec?.versions ?? [])].slice(0, LIMITS.versions)

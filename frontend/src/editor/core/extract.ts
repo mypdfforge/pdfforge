@@ -6,7 +6,7 @@ import { verticalOverlap } from './geometry.ts'
 import { scanObjects } from './objects.ts'
 import { detectTables } from './table.ts'
 
-type Item = { str: string; x: number; y: number; w: number; size: number; font: string; skew: boolean; asc: number; desc: number }
+type Item = { str: string; x: number; y: number; w: number; size: number; font: string; skew: boolean; minorTilt: boolean; asc: number; desc: number }
 export type ExtractResult = { doc: DocState; notes: string[] }
 export const DEFAULT_LINE_HEIGHT = 1.2
 
@@ -29,7 +29,8 @@ export async function extractDocument(pdf: any, analyses: (i: number) => Promise
       if (typeof it.str !== 'string' || it.str.trim() === '') continue
       const [a, b, c, d, e, f] = it.transform
       const st = tc.styles?.[it.fontName] ?? {}
-      items.push({ str: it.str, x: e, y: f, w: it.width, size: Math.hypot(c, d) || Math.abs(d) || 10, font: it.fontName, skew: Math.abs(b) > 0.01 || Math.abs(c) > 0.01 || a < 0, asc: st.ascent ?? 0.8, desc: st.descent ?? -0.2 })
+      const sx = Math.hypot(a, b) || 1, sy = Math.hypot(c, d) || 1
+      items.push({ str: it.str, x: e, y: f, w: it.width, size: sy || Math.abs(d) || 10, font: it.fontName, skew: Math.abs(b) > 0.01 || Math.abs(c) > 0.01 || a < 0, minorTilt: a > 0 && Math.abs(b) / sx < 0.15 && Math.abs(c) / sy < 0.15, asc: st.ascent ?? 0.8, desc: st.descent ?? -0.2 })
     }
     // match item -> all drawing instructions covered by this item (by baseline + horizontal span)
     const opsOf = (it: Item): number[] => {
@@ -79,11 +80,13 @@ export async function extractDocument(pdf: any, analyses: (i: number) => Promise
       const info = op0 ? an.fonts[op0.fontRes] ?? null : null
       const mapped = mapFont(info)
       let locked: string | null = null
+      const isOcr = opK.some((k) => an.ops[k].tr === 3)
       if (!pm.editable) locked = pm.reason
+      else if (isOcr && first.it.minorTilt) locked = 'Invisible text layer (scanned/OCR) — edit the image-based page instead.'
       else if (first.it.skew) locked = 'Rotated or mirrored text cannot be edited.'
       else if (r.parts.some((p) => p.ops.length === 0)) locked = 'This text is drawn inside a form, pattern or unsupported structure.'
       else if (opK.some((k) => (opRuns.get(k)?.size ?? 0) > 1)) locked = 'This text shares a drawing instruction with neighbouring text.'
-      else if (opK.some((k) => an.ops[k].tr === 3)) locked = 'Invisible text layer (scanned/OCR) — edit the image-based page instead.'
+      else if (isOcr) locked = 'Invisible text layer (scanned/OCR) — edit the image-based page instead.'
       const size = Math.round(first.it.size * 100) / 100
       const style: TextStyle = {
         family: mapped.family, bold: mapped.bold, italic: mapped.italic, underline: false, strike: false, size,

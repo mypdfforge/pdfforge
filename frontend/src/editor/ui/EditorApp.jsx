@@ -5,7 +5,7 @@ import Home from './Home.jsx'
 import Workspace from './Workspace.jsx'
 import { openSession, friendlyError } from '../session.js'
 import { checkFile } from '../core/limits.ts'
-import { listProjects, createProject, loadProject, deleteProject, duplicateProject, renameProject, storageAvailable } from '../core/projects.ts'
+import { listProjects, createProject, loadProject, deleteProject, duplicateProject, renameProject, replaceProjectSource, storageAvailable } from '../core/projects.ts'
 
 export default function EditorApp({ onBack, initialFiles, makeWorker }) {
   const [phase, setPhase] = useState('home')
@@ -43,8 +43,24 @@ export default function EditorApp({ onBack, initialFiles, makeWorker }) {
     } catch (e) { setError(friendlyError(e)); setPhase('home') }
   }
   const close = () => { live.current?.dispose(); live.current = null; setSession(null); setProjectId(null); setPhase('home'); refresh() }
+  async function runOcr(onStatus) {
+    const cur = live.current
+    if (!cur?.bytes) return
+    const { runOcrToSearchablePdf } = await import('../../features/find-replace/findReplaceEngine.js')
+    const ocrBytes = await runOcrToSearchablePdf(cur.bytes, onStatus)
+    const name = cur.doc?.name || 'document.pdf'
+    const next = await openSession({ bytes: ocrBytes, name, makeWorker, onProgress: (d, t) => onStatus?.(`Reading page ${d} of ${t}…`) })
+    let id = projectId
+    if (storageOk) {
+      try {
+        if (id) await replaceProjectSource(id, ocrBytes, next.doc)
+        else id = (await createProject(name, ocrBytes, next.doc)).id
+      } catch { /* storage full/blocked: editing still works */ }
+    }
+    mount(next, id)
+  }
 
-  if (phase === 'edit' && session) return <Workspace session={session} projectId={projectId} onClose={close} />
+  if (phase === 'edit' && session) return <Workspace session={session} projectId={projectId} onClose={close} onRunOcr={runOcr} />
   return (
     <div className="pe" style={{ overflow: 'auto' }}>
       {phase === 'loading' ? (

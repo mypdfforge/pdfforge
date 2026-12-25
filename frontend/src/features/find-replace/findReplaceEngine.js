@@ -1,4 +1,4 @@
-import { getPaddleOCREngine, ocrRawLines, buildPageResult, buildSearchablePdf } from '../../utils/paddleOcr.js'
+import { sampleBoxColors, attachOcrLineColors } from '../../utils/colorSample.js'
 
 const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
 const FLATTEN_SCALE = 2
@@ -210,11 +210,6 @@ export async function refineMatchRectsFromPdfjs(pdfjsDoc, matches, doc) {
   return out
 }
 
-const median = (arr) => {
-  const s = arr.slice().sort((a, b) => a - b)
-  return s[Math.floor(s.length / 2)] ?? 255
-}
-
 const isBlack = (c) => !c || (c[0] === 0 && c[1] === 0 && c[2] === 0)
 
 /**
@@ -257,52 +252,8 @@ export async function sampleElementColors(pdfjsDoc, doc, matches) {
         const b = el.origBox
         const [x0, y0] = vp.convertToViewportPoint(b.x, b.y)
         const [x1, y1] = vp.convertToViewportPoint(b.x + b.w, b.y + b.h)
-        const left = Math.min(x0, x1), right = Math.max(x0, x1)
-        const top = Math.min(y0, y1), bottom = Math.max(y0, y1)
-        const mx = (left + right) / 2, my = (top + bottom) / 2
-        const pts = [
-          [left - 3, top - 3], [mx, top - 3], [right + 3, top - 3],
-          [left - 3, bottom + 3], [mx, bottom + 3], [right + 3, bottom + 3],
-          [left - 3, my], [right + 3, my],
-        ]
-        const brs = [], bgs = [], bbs = []
-        for (const [px, py] of pts) {
-          const sx = Math.max(0, Math.min(cv.width - 1, Math.round(px)))
-          const sy = Math.max(0, Math.min(cv.height - 1, Math.round(py)))
-          const d = ctx.getImageData(sx, sy, 1, 1).data
-          brs.push(d[0]); bgs.push(d[1]); bbs.push(d[2])
-        }
-        const bg255 = [median(brs), median(bgs), median(bbs)]
-
-        // Sample interior pixels to find actual rendered glyph ink color
-        const ix0 = Math.max(0, Math.floor(left))
-        const iy0 = Math.max(0, Math.floor(top))
-        const iw = Math.max(1, Math.min(cv.width - ix0, Math.ceil(right) - ix0))
-        const ih = Math.max(1, Math.min(cv.height - iy0, Math.ceil(bottom) - iy0))
-        const data = ctx.getImageData(ix0, iy0, iw, ih).data
-        const stride = Math.max(1, Math.floor((iw * ih) / 500))
-        const ink = []
-        for (let p = 0; p < iw * ih; p += stride) {
-          const o = p * 4
-          const r = data[o], g = data[o + 1], bl = data[o + 2]
-          const dist = Math.abs(r - bg255[0]) + Math.abs(g - bg255[1]) + Math.abs(bl - bg255[2])
-          if (dist > 24) ink.push({ r, g, b: bl, dist })
-        }
-        let fg = null
-        if (ink.length > 0) {
-          ink.sort((a, c) => c.dist - a.dist)
-          const topK = ink.slice(0, Math.max(1, Math.min(30, Math.ceil(ink.length * 0.2))))
-          fg = [
-            median(topK.map((p) => p.r)) / 255,
-            median(topK.map((p) => p.g)) / 255,
-            median(topK.map((p) => p.b)) / 255,
-          ]
-        }
-
-        colors.set(key, {
-          bg: [bg255[0] / 255, bg255[1] / 255, bg255[2] / 255],
-          fg,
-        })
+        const { bg, fg } = sampleBoxColors(ctx, cv.width, cv.height, Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1))
+        colors.set(key, { bg, fg })
       }
       cv.width = 0
       page.cleanup()
@@ -400,12 +351,15 @@ export function applyMatches(store, selectedMatches, replacement, opts = {}, lab
 }
 
 /** Run in-browser PaddleOCR on a scanned PDF and return searchable PDF bytes. */
-export async function runOcrToSearchablePdf(bytes, onProgress) {
+export async function runOcrToSearchablePdf(bytes, onProgress, language = 'eng') {
   const { pdfjs } = getGlobals()
   onProgress?.('Loading OCR engine…')
+  const { getPaddleOCREngine, ocrRawLines, buildPageResult, buildSearchablePdf, recoverLowConfidence, recoverSymbolClusters, routeScriptPacks, packForLanguage } = await import('../../utils/paddleOcr.js')
+  const pack = packForLanguage(language)
   const engineInfo = await getPaddleOCREngine((p) => {
     if (p?.msg) onProgress?.(p.msg)
-  }, 'default')
+  }, pack)
+  const basePack = engineInfo.fallback ? 'default' : engineInfo.pack
 
   const pdfDoc = await pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, isEvalSupported: false }).promise
   const total = pdfDoc.numPages
@@ -424,9 +378,18 @@ export async function runOcrToSearchablePdf(bytes, onProgress) {
       const ctx = canvas.getContext('2d', { willReadFrequently: true })
       await page.render({ canvasContext: ctx, viewport }).promise
 
-      const rawOcr = await ocrRawLines(engineInfo.engine, ctx.getImageData(0, 0, width, height), {
-        pack: engineInfo.fallback ? 'default' : engineInfo.pack,
+      const rawOcr = await ocrRawLines(engineInfo.engine, ctx.getImageData(0, 0, width, height), { pack: basePack })
+      await recoverLowConfidence(engineInfo.engine, canvas, rawOcr)
+      recoverSymbolClusters(canvas, rawOcr)
+      await routeScriptPacks(canvas, rawOcr, {
+        basePack,
+        hintPacks: [pack],
+        getEngine: async (pk) => {
+          const r = await getPaddleOCREngine(null, pk)
+          return r.fallback ? null : r.engine
+        },
       })
+      attachOcrLineColors(ctx, width, height, rawOcr)
       canvas.width = 0
       canvas.height = 0
       page.cleanup()
@@ -447,7 +410,8 @@ export async function runOcrToSearchablePdf(bytes, onProgress) {
   }
 
   onProgress?.('Building searchable PDF…')
-  return await buildSearchablePdf(bytes, pagesResults, (msg) => onProgress?.(msg))
+  const { bytes: outBytes } = await buildSearchablePdf(bytes, pagesResults, (msg) => onProgress?.(msg))
+  return outBytes
 }
 
 /**

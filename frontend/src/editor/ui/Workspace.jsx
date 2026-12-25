@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore, useCallback } from 'react'
+import { AlertTriangle, Loader2 } from 'lucide-react'
 import { TopBar, FormatBar } from './Toolbar.jsx'
 import Inspector from './Inspector.jsx'
 import { ExportDialog, FindDialog, VersionsDialog } from './Dialogs.jsx'
@@ -7,6 +8,8 @@ import { flowedGrid } from '../core/table.ts'
 import { wrapText } from '../core/layout.ts'
 import { saveDoc, addVersion, isStorageError } from '../core/projects.ts'
 import { FONT_CSS, hex, sampleBackground, canCoverLocked } from '../ui-util.js'
+import { samplePdfPageRectColors } from '../../utils/colorSample.js'
+import { isScannedDoc } from '../../features/find-replace/findReplaceEngine.js'
 
 const useStore = (s) => useSyncExternalStore(s.subscribe, s.getVersion)
 const _imgUrlCache = new WeakMap()
@@ -159,7 +162,7 @@ function styleAtOffset(runs, pos, fallback) {
   return runs[runs.length - 1]?.style ?? fallback
 }
 
-function TextEditor({ store, doc, target, rect, pageBox, zoom, onDone, editorApiRef, onActiveStyle }) {
+function TextEditor({ store, doc, target, rect, pageBox, zoom, editBg, onDone, editorApiRef, onActiveStyle }) {
   const isBlock = target.kind === 'block'
   const obj = isBlock ? doc.blocks.find((b) => b.id === target.id) : doc.els[target.id]
   const orig = isBlock
@@ -309,7 +312,7 @@ function TextEditor({ store, doc, target, rect, pageBox, zoom, onDone, editorApi
           else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit() }
           else if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); document.execCommand('insertText', false, '\n') }
         }}
-        style={{ left: css.left - 2, top: css.top - 2, width, minHeight: Math.max(css.height, lineCount * lh) + 4, backgroundColor: obj.cover ? hex(obj.cover) : undefined, fontFamily: FONT_CSS[s.family], fontSize: s.size * zoom, lineHeight: `${lh}px`, whiteSpace: wrap ? 'pre-wrap' : 'pre', tabSize: 4, textAlign: s.align === 'justify' ? 'left' : s.align }} />
+        style={{ left: css.left - 2, top: css.top - 2, width, minHeight: Math.max(css.height, lineCount * lh) + 4, backgroundColor: obj.cover ? hex(obj.cover) : editBg || ((0.2126 * s.color[0] + 0.7152 * s.color[1] + 0.0722 * s.color[2]) > 0.65 ? '#1e293b' : undefined), fontFamily: FONT_CSS[s.family], fontSize: s.size * zoom, lineHeight: `${lh}px`, whiteSpace: wrap ? 'pre-wrap' : 'pre', tabSize: 4, textAlign: s.align === 'justify' ? 'left' : s.align }} />
       <div className={`pe-hint${over ? ' bad' : ''}`} style={{ left: css.left, top: css.top + Math.max(css.height, lineCount * lh) + 8 }}>
         {over ? `Wider than its region by ${Math.round(measure - obj.maxW)} pt: it will be flagged` : 'Select words to style · Enter to apply · Shift+Enter new line · Esc to cancel'}
       </div>
@@ -356,9 +359,10 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
       const [px1, pyBot] = cssToPdf(pageBox, zoom, x1, y1)
       store.addRedaction(index, { x: px0, y: pyBot, w: px1 - px0, h: pyTop - pyBot }, redactFill)
     }
-    window.addEventListener('mousemove', move)
-    window.addEventListener('mouseup', up)
-    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up) }
   }, [!!drag, pageBox, zoom, index, redactFill, store])
 
   useEffect(() => {
@@ -402,9 +406,10 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
       else store.updateImageRect(d.id, next, targetPage)
       if (targetPage !== index) onSelectTarget({ kind: d.kind === 'image' ? 'image' : d.kind, id: d.id })
     }
-    window.addEventListener('mousemove', move)
-    window.addEventListener('mouseup', up)
-    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up) }
   }, [!!imgDrag, pageBox, doc.pages, index, zoom, store])
 
   const sel = store.selection
@@ -457,7 +462,7 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
   })
   return (
     <div ref={wrap} className={`pe-page${pp.src === null ? ' added' : ''}${tool === 'add' ? ' tool-add' : ''}${tool === 'redact' ? ' tool-redact' : ''}${tool === 'table' ? ' tool-table' : ''}`} data-page={index} data-testid={`page-${index}`}
-      style={{ width: pp.w * zoom, height: pp.h * zoom }} onMouseDown={onPageDown} onClick={onPageClick}>
+      style={{ width: pp.w * zoom, height: pp.h * zoom }} onPointerDown={onPageDown} onClick={onPageClick}>
       <canvas ref={canvas} aria-label={`Page ${index + 1}`} />
       {visible && doc.flow?.enabled && (lanes || []).map((l, i) => (
         <div key={i} className="pe-lane" style={{ position: 'absolute', pointerEvents: 'none', borderLeft: '1px dashed rgba(59, 130, 246, 0.25)', borderRight: '1px dashed rgba(59, 130, 246, 0.25)', left: (l.x0 - pageBox.x0) * zoom, top: 0, width: (l.x1 - l.x0) * zoom, height: '100%', zIndex: 1 }} />
@@ -511,7 +516,7 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
             className={`pe-ov table${isSel ? ' sel' : ''}${d ? ' dragging' : ''}`}
             style={{ left: c.left - 5, top: c.top - 5, width: c.width + 10, height: c.height + 10 }}
             onDragStart={(e) => e.preventDefault()}
-            onMouseDown={(e) => {
+            onPointerDown={(e) => {
               if (e.target.closest('.pe-resize-handle')) return
               e.stopPropagation(); e.preventDefault()
               onSelectTarget({ kind: 'table', id: t.id })
@@ -521,7 +526,7 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
             onKeyDown={(e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); store.deleteTable(t.id) } }}>
             {isSel && (
               <div className="pe-resize-handle" style={{ background: '#059669' }} title="Drag to resize table"
-                onMouseDown={(e) => {
+                onPointerDown={(e) => {
                   e.stopPropagation(); e.preventDefault()
                   setImgDrag({ kind: 'table', id: t.id, mode: 'resize', origRect: rect, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0, shift: true })
                 }} />
@@ -546,7 +551,7 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
             className={`pe-ov pdfimg${isSel ? ' sel' : ''}${d ? ' dragging' : ''}`}
             style={{ left: c.left - 2, top: c.top - 2, width: c.width + 4, height: c.height + 4, transform: rot ? `rotate(${rot}deg)` : undefined }}
             onDragStart={(e) => e.preventDefault()}
-            onMouseDown={(e) => {
+            onPointerDown={(e) => {
               if (e.target.closest('.pe-resize-handle')) return
               e.stopPropagation(); e.preventDefault()
               onSelectTarget({ kind: 'pdfimg', id: o.id })
@@ -556,7 +561,7 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
             onKeyDown={(e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); store.removePdfImage(o.id) } }}>
             {isSel && (
               <div className="pe-resize-handle" title="Drag to resize (hold Shift for free aspect)"
-                onMouseDown={(e) => {
+                onPointerDown={(e) => {
                   e.stopPropagation(); e.preventDefault()
                   setImgDrag({ kind: 'pdfimg', id: o.id, mode: 'resize', origRect: baseRect, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0, shift: e.shiftKey })
                 }} />
@@ -580,7 +585,7 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
             className={`pe-ov img${isSel ? ' sel' : ''}${d ? ' dragging' : ''}`}
             style={{ left: c.left, top: c.top, width: c.width, height: c.height, transform: rot ? `rotate(${rot}deg)` : undefined }}
             onDragStart={(e) => e.preventDefault()}
-            onMouseDown={(e) => {
+            onPointerDown={(e) => {
               if (e.target.closest('.pe-resize-handle')) return
               e.stopPropagation(); e.preventDefault()
               onSelectTarget({ kind: 'image', id: im.id })
@@ -591,7 +596,7 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
             {previewUrl && <img src={previewUrl} alt="" style={{ width: '100%', height: '100%', opacity: 0.85, pointerEvents: 'none', display: 'block' }} />}
             {isSel && (
               <div className="pe-resize-handle" title="Drag to resize (hold Shift for free aspect)"
-                onMouseDown={(e) => {
+                onPointerDown={(e) => {
                   e.stopPropagation(); e.preventDefault()
                   setImgDrag({ kind: 'image', id: im.id, mode: 'resize', origRect: im.rect, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0, shift: e.shiftKey })
                 }} />
@@ -613,7 +618,7 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
             className={`pe-ov redact${isSel ? ' sel' : ''}${d ? ' dragging' : ''}`}
             style={{ left: c.left, top: c.top, width: c.width, height: c.height }}
             onDragStart={(e) => e.preventDefault()}
-            onMouseDown={(e) => {
+            onPointerDown={(e) => {
               if (e.target.closest('.pe-resize-handle')) return
               e.stopPropagation(); e.preventDefault()
               store.select({ kind: 'redact', id: r.id })
@@ -623,7 +628,7 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
             onKeyDown={(e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); store.removeRedaction(r.id) } }}>
             {isSel && (
               <div className="pe-resize-handle" style={{ background: '#dc2626' }} title="Drag to resize redaction box"
-                onMouseDown={(e) => {
+                onPointerDown={(e) => {
                   e.stopPropagation(); e.preventDefault()
                   setImgDrag({ kind: 'redact', id: r.id, mode: 'resize', origRect: r.rect, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0, shift: true })
                 }} />
@@ -638,7 +643,7 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
         }} />
       )}
       {editing && editing.page === index && editing.rect && (
-        <TextEditor store={store} doc={doc} target={editing} rect={editing.rect} pageBox={pageBox} zoom={zoom} onDone={() => setEditing(null)} editorApiRef={editorApiRef} onActiveStyle={onActiveStyle} />
+        <TextEditor store={store} doc={doc} target={editing} rect={editing.rect} pageBox={pageBox} zoom={zoom} editBg={editing.editBg} onDone={() => setEditing(null)} editorApiRef={editorApiRef} onActiveStyle={onActiveStyle} />
       )}
     </div>
   )
@@ -660,7 +665,7 @@ function Thumb({ session, index, active, onClick, sigKey }) {
   )
 }
 
-export default function Workspace({ session, projectId, onClose }) {
+export default function Workspace({ session, projectId, onClose, onRunOcr }) {
   const store = session.store
   useStore(store)
   const doc = store.effectiveDoc()
@@ -684,6 +689,11 @@ export default function Workspace({ session, projectId, onClose }) {
     if (t && ['redact', 'image', 'pdfimg', 'table'].includes(t.kind)) { setEditing(null); setSide(true) }
   }, [store])
   const [toast, setToast] = useState('')
+  const [ocrDismissed, setOcrDismissed] = useState(false)
+  const [ocrBusy, setOcrBusy] = useState(false)
+  const [ocrMsg, setOcrMsg] = useState('')
+  useEffect(() => { setOcrDismissed(false); setOcrBusy(false); setOcrMsg('') }, [session])
+  const scanned = useMemo(() => isScannedDoc(doc), [doc])
   const [save, setSave] = useState({ state: projectId ? 'saved' : 'off', detail: projectId ? '' : 'Local storage unavailable: work is not saved between visits.' })
   const canvasRefs = useRef({})
   const editorApiRef = useRef(null)
@@ -769,12 +779,22 @@ export default function Workspace({ session, projectId, onClose }) {
   const match = useMemo(() => (sel ? store.matchSelection() : { els: [], blocks: [] }), [sel, doc])
   const matchCount = match.els.length + match.blocks.length
 
-  const coverLocked = (el) => {
+  const coverLocked = async (el) => {
     const pg = doc.pages[el.page], canvas = canvasRefs.current[el.page]
-    const { color, fg } = canvas ? sampleBackground(canvas, el.origBox, pg, zoom) : { color: [1, 1, 1], fg: null }
-    store.coverLocked(el.id, color, fg)
+    const sampled = canvas?.width
+      ? sampleBackground(canvas, el.origBox, pg, zoom)
+      : await samplePdfPageRectColors(session.pdf, el.page, el.origBox)
+    store.coverLocked(el.id, sampled.color, sampled.fg)
     setEditing({ kind: 'el', id: el.id, rect: el.origBox, page: el.page })
   }
+  const openEditor = useCallback((next) => {
+    if (!next || next.kind !== 'el') { setEditing(next); return }
+    const el = doc.els[next.id], canvas = el ? canvasRefs.current[el.page] : null
+    const pg = el ? doc.pages[el.page] : null
+    const lum = el?.style?.color ? 0.2126 * el.style.color[0] + 0.7152 * el.style.color[1] + 0.0722 * el.style.color[2] : 0
+    const editBg = !el?.cover && lum > 0.65 && canvas?.width && pg ? hex(sampleBackground(canvas, el.origBox, pg, zoom).color) : undefined
+    setEditing({ ...next, editBg })
+  }, [doc, zoom])
   // current page = first page whose bottom edge is still below the top of the scroll area
   const updateCur = useCallback(() => {
     const sc = scroller.current; if (!sc) return
@@ -786,7 +806,19 @@ export default function Workspace({ session, projectId, onClose }) {
   useEffect(() => { updateCur() }, [zoom, pageCount])
   const goto = (i) => { setCur(i); wrapScroll(i) }
   const wrapScroll = (i) => scroller.current?.querySelector(`[data-page="${i}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-  useEffect(() => { if (session.notes?.[0]) notify(session.notes[0]) }, [])
+  useEffect(() => { if (session.notes?.[0] && !(scanned && onRunOcr)) notify(session.notes[0]) }, [session, scanned, onRunOcr])
+  const handleRunOcr = async () => {
+    if (!onRunOcr || ocrBusy) return
+    setOcrBusy(true); setOcrMsg('Starting OCR…')
+    try {
+      await onRunOcr((msg) => setOcrMsg(typeof msg === 'string' ? msg : msg?.label || 'Running OCR…'))
+      notify('OCR complete — click any text to cover & edit')
+    } catch (e) {
+      notify(e?.message || 'OCR failed.')
+    } finally {
+      setOcrBusy(false); setOcrMsg('')
+    }
+  }
   const sigs = plan.pages.map((_, i) => session.sig(i))
   const thumbSigsRef = useRef(sigs)
   if (!editing) thumbSigsRef.current = sigs
@@ -809,6 +841,24 @@ export default function Workspace({ session, projectId, onClose }) {
         exporting={!!session.exporting} toggleSide={() => setSide((v) => !v)} />
       <FormatBar store={store} target={sel} style={style} tool={tool} setTool={selectTool} matchCount={matchCount} onStyle={applyStyle}
         onApplyAll={() => { const s = style; store.applyToAll(match, { family: s.family, bold: s.bold, italic: s.italic, size: s.size, color: s.color, underline: s.underline, strike: s.strike, highlight: s.highlight, align: s.align, lineHeight: s.lineHeight, charSpacing: s.charSpacing, wordSpacing: s.wordSpacing }, 'Apply to matching'); notify(`Applied to ${matchCount} items`) }} />
+      {scanned && onRunOcr && !ocrDismissed && (
+        <div role="region" aria-label="OCR suggestion" style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
+          padding: '8px 14px', background: 'rgba(245, 158, 11, 0.14)', borderBottom: '1px solid rgba(245, 158, 11, 0.4)', fontSize: 12,
+        }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <AlertTriangle size={15} color="#d97706" />
+            <span><strong>Flat images / non-selectable text detected.</strong> Do you want to run OCR so you can edit this PDF?</span>
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button type="button" className="btn btn-primary" style={{ height: 28, fontSize: 12, padding: '0 12px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              disabled={ocrBusy} onClick={handleRunOcr}>
+              {ocrBusy ? <><Loader2 size={13} className="spin" /> {ocrMsg || 'Running OCR…'}</> : 'Run OCR'}
+            </button>
+            {!ocrBusy && <button type="button" className="btn btn-ghost" style={{ height: 28, fontSize: 12, padding: '0 10px' }} onClick={() => setOcrDismissed(true)}>Dismiss</button>}
+          </div>
+        </div>
+      )}
       <div className="pe-body">
         <nav className="pe-thumbs" aria-label="Pages">
           {plan.pages.map((_, i) => <Thumb key={i} session={session} index={i} active={cur === i} sigKey={thumbSigsRef.current[i]} onClick={() => goto(i)} />)}
@@ -816,14 +866,14 @@ export default function Workspace({ session, projectId, onClose }) {
         <div className="pe-canvas" ref={scroller} onScroll={onScroll} onClick={() => !editing && !store.painter && store.select(null)}>
           {plan.pages.map((_, i) => (
             <PageView key={i} session={session} store={store} doc={doc} index={i} zoom={zoom} boxOf={boxOf} overlays={overlays} issues={issues}
-              lanes={lanesByPage[i]} editing={activeEditing} setEditing={setEditing} tool={tool} setTool={selectTool} redactFill={redactFill} tableDims={tableDims} onSelectTarget={selectTarget} canvasRefs={canvasRefs} notify={notify} onCover={coverLocked}
+              lanes={lanesByPage[i]} editing={activeEditing} setEditing={openEditor} tool={tool} setTool={selectTool} redactFill={redactFill} tableDims={tableDims} onSelectTarget={selectTarget} canvasRefs={canvasRefs} notify={notify} onCover={coverLocked}
               editorApiRef={editorApiRef} onActiveStyle={setActiveStyle} />
           ))}
         </div>
         <aside className={`pe-side${side ? ' open' : ''}`} aria-label="Properties">
           <Inspector session={session} store={store} doc={doc} sel={sel} target={target} issues={issues} pageCount={pageCount} cur={cur}
             tool={tool} setTool={selectTool} redactFill={redactFill} setRedactFill={setRedactFill} tableDims={tableDims} setTableDims={setTableDims} notify={notify}
-            onCover={coverLocked} onEdit={(t) => { const o = overlays.flat().find((x) => x.kind === t.kind && x.id === t.id); if (o) setEditing({ ...t, rect: o.rect, page: overlays.findIndex((p) => p.includes(o)) }) }} onSelect={(t, page) => { selectTarget(t); if (page != null) goto(page) }} />
+            onCover={coverLocked} onEdit={(t) => { const o = overlays.flat().find((x) => x.kind === t.kind && x.id === t.id); if (o) openEditor({ ...t, rect: o.rect, page: overlays.findIndex((p) => p.includes(o)) }) }} onSelect={(t, page) => { selectTarget(t); if (page != null) goto(page) }} />
         </aside>
       </div>
       {toast && <div className="pe-toast" role="status">{toast}</div>}
