@@ -277,8 +277,8 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
     })
   }
   const onMouseUp   = () => { activeOp.current=null }
-  const startMove   = (e,pg,id,x,y) => { activeOp.current={pageNum:pg,sigId:id,op:'move',  startMx:e.clientX,startMy:e.clientY,startX:x,startY:y}; e.preventDefault() }
-  const startResize = (e,pg,id,w,h) => { activeOp.current={pageNum:pg,sigId:id,op:'resize',startMx:e.clientX,startMy:e.clientY,startW:w,startH:h};  e.stopPropagation(); e.preventDefault() }
+  const startMove   = (e,pg,id,x,y) => { e.currentTarget.setPointerCapture?.(e.pointerId); activeOp.current={pageNum:pg,sigId:id,op:'move',  startMx:e.clientX,startMy:e.clientY,startX:x,startY:y}; e.preventDefault() }
+  const startResize = (e,pg,id,w,h) => { e.currentTarget.setPointerCapture?.(e.pointerId); activeOp.current={pageNum:pg,sigId:id,op:'resize',startMx:e.clientX,startMy:e.clientY,startW:w,startH:h};  e.stopPropagation(); e.preventDefault() }
 
   const lockSig   = (pg,id) => setSigsByPage(p=>({...p,[pg]:(p[pg]||[]).map(s=>s.id===id?{...s,locked:true}:s)}))
   const unlockSig = (pg,id) => setSigsByPage(p=>({...p,[pg]:(p[pg]||[]).map(s=>s.id===id?{...s,locked:false}:s)}))
@@ -336,7 +336,7 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
 
   // ─────────────────────────────────────────────────────────────────────────────
   return (
-    <div style={{ height:'100vh', background:'var(--bg)', display:'flex', flexDirection:'column', overflow:'hidden' }}>
+    <div className="tp-page-root" style={{ height:'100vh', background:'var(--bg)', display:'flex', flexDirection:'column', overflow:'hidden' }}>
       <TopBar onBack={onBack} title="✍ Sign PDF" subtitle="Draw, type or upload — add multiple signatures"
         dark={dark} onToggleTheme={onToggleTheme} onGoHome={onGoHome}
         showCategories={showCategories} activeCategory={activeCategory}
@@ -351,10 +351,10 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
         />
       ) : (
         /* 3-panel: settings | thumbnail strip | interactive preview */
-        <div style={{ display:'flex', flex:1, overflow:'hidden', minHeight:0 }}>
+        <div className="tp-split-wrap" style={{ display:'flex', flex:1, overflow:'hidden', minHeight:0 }}>
 
           {/* ━━ Panel 1: Settings (312px, 8px grid) — scrolls independently ━━ */}
-          <div style={{ width:'312px', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'16px', display:'flex', flexDirection:'column', gap:'16px', background:'var(--bg2)' }}>
+          <div className="tp-controls-panel" style={{ width:'312px', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'16px', display:'flex', flexDirection:'column', gap:'16px', background:'var(--bg2)' }}>
 
             {/* File chip */}
             <div style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', display:'flex', alignItems:'center', justifyContent:'space-between', gap:'8px' }}>
@@ -453,8 +453,8 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
           </div>
 
           {/* ━━ Panel 2: Thumbnail strip (168px) — scrolls independently ━━ */}
-          <div style={{ width:'168px', flexShrink:0, borderRight:'1px solid var(--border)', background:'var(--bg2)', overflowY:'auto', display:'flex', flexDirection:'column', gap:'8px', padding:'8px' }}>
-            <div style={{ padding:'6px 4px', borderBottom:'1px solid var(--border)', fontSize:'11px', fontWeight:700, color:ink, textTransform:'uppercase', letterSpacing:'.06em', position:'sticky', top:0, background:'var(--bg2)', zIndex:1, display:'flex', alignItems:'center', justifyContent:'center', gap:'6px' }}>
+          <div className="tp-thumbs-strip" style={{ width:'168px', flexShrink:0, borderRight:'1px solid var(--border)', background:'var(--bg2)', overflowY:'auto', display:'flex', flexDirection:'column', gap:'8px', padding:'8px' }}>
+            <div className="tp-thumbs-head" style={{ padding:'6px 4px', borderBottom:'1px solid var(--border)', fontSize:'11px', fontWeight:700, color:ink, textTransform:'uppercase', letterSpacing:'.06em', position:'sticky', top:0, background:'var(--bg2)', zIndex:1, display:'flex', alignItems:'center', justifyContent:'center', gap:'6px' }}>
               Pages {loading && <Loader2 size={11} className="spin"/>}
             </div>
             {pages.map(p => {
@@ -479,9 +479,9 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
           </div>
 
           {/* ━━ Panel 3: Interactive preview — scrolls independently ━━ */}
-          <div style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden', background:'var(--bg3)' }}>
+          <div className="tp-preview-panel" style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden', background:'var(--bg3)' }}>
             {/* Workspace header */}
-            <div style={{ padding:'8px 16px', borderBottom:'1px solid var(--border)', background:'var(--bg2)', display:'flex', alignItems:'center', gap:'12px', flexShrink:0 }}>
+            <div className="tp-preview-head" style={{ padding:'8px 16px', borderBottom:'1px solid var(--border)', background:'var(--bg2)', display:'flex', alignItems:'center', gap:'12px', flexShrink:0 }}>
               <span style={{ fontSize:'13px', color:ink, fontWeight:600 }}>Page {activePage} of {pages.length}</span>
               {(sigsByPage[activePage]||[]).length > 0 && (
                 <span style={{ fontSize:'12px', color:'var(--brand)', fontWeight:600 }}>
@@ -505,8 +505,9 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
 
             {/* Preview area — only this scrolls */}
             <div
+              className="tp-preview-body"
               style={{ flex:1, overflowY:'auto', padding:'16px 24px', display:'flex', alignItems:'flex-start', justifyContent:'center', minHeight:0, position:'relative', userSelect:'none' }}
-              onMouseMove={onMouseMove} onMouseUp={onMouseUp} onMouseLeave={onMouseUp}
+              onPointerMove={onMouseMove} onPointerUp={onMouseUp} onPointerCancel={onMouseUp}
             >
               {!activeThumb ? (
                 <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', width:'100%', height:'100%', color:ink }}>
@@ -532,9 +533,9 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
                     {/* Render all sigs on this page */}
                     {(sigsByPage[activePage]||[]).map(sig => (
                       <div key={sig.id}
-                        onMouseDown={sig.locked ? undefined : e=>startMove(e,activePage,sig.id,sig.x,sig.y)}
+                        onPointerDown={sig.locked ? undefined : e=>startMove(e,activePage,sig.id,sig.x,sig.y)}
                         style={{ position:'absolute', left:sig.x, top:sig.y, width:sig.w, height:sig.h,
-                          cursor:sig.locked?'default':'move',
+                          cursor:sig.locked?'default':'move', touchAction:sig.locked?'auto':'none',
                           border:`2px dashed ${sig.locked?'var(--green)':'var(--brand)'}`,
                           borderRadius:'4px', overflow:'visible' }}>
 
@@ -543,8 +544,8 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
 
                         {/* Resize handle */}
                         {!sig.locked && (
-                          <div onMouseDown={e=>startResize(e,activePage,sig.id,sig.w,sig.h)}
-                            style={{ position:'absolute', bottom:-6, right:-6, width:13, height:13, background:'var(--brand)', borderRadius:'3px', cursor:'se-resize', border:'2px solid var(--ink-on-accent)', zIndex:2 }}/>
+                          <div onPointerDown={e=>startResize(e,activePage,sig.id,sig.w,sig.h)}
+                            style={{ position:'absolute', bottom:-8, right:-8, width:18, height:18, background:'var(--brand)', borderRadius:'4px', cursor:'se-resize', touchAction:'none', border:'2px solid var(--ink-on-accent)', zIndex:2 }}/>
                         )}
 
                         {/* ✓ Done button floats above sig box */}

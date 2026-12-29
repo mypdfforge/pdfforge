@@ -276,7 +276,7 @@ export default function RedactToolPage({
 
   /* ════════════════════════════════════════════════════════════ render ══ */
   return (
-    <div style={{ height: '100vh', background: 'var(--bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <div className="tp-page-root" style={{ height: '100vh', background: 'var(--bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
 
       <TopBar
         onBack={onBack} title="◆ Redact Text" subtitle="Permanently black out sensitive text"
@@ -294,10 +294,10 @@ export default function RedactToolPage({
           icon={<Lock size={22} />}
         />
       ) : (
-        <div style={{ display: 'flex', flex: 1, overflow: 'hidden', minHeight: 0 }}>
+        <div className="tp-split-wrap" style={{ display: 'flex', flex: 1, overflow: 'hidden', minHeight: 0 }}>
 
           {/* ════ Panel 1 — Settings (312px, matching WatermarkToolPage) ════ */}
-          <div style={{ width: '312px', flexShrink: 0, borderRight: '1px solid var(--border)', overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '16px', background: 'var(--bg2)' }}>
+          <div className="tp-controls-panel" style={{ width: '312px', flexShrink: 0, borderRight: '1px solid var(--border)', overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '16px', background: 'var(--bg2)' }}>
 
             {/* File chip */}
             <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: '6px', padding: '8px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
@@ -458,8 +458,8 @@ export default function RedactToolPage({
           </div>
 
           {/* ════ Panel 2 — Thumbnail strip (168px, matching WatermarkToolPage) ════ */}
-          <div style={{ width: '168px', flexShrink: 0, borderRight: '1px solid var(--border)', background: 'var(--bg2)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px' }}>
-            <div style={{ padding: '6px 4px', borderBottom: '1px solid var(--border)', fontSize: '11px', fontWeight: 700, color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '.06em', position: 'sticky', top: 0, background: 'var(--bg2)', zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
+          <div className="tp-thumbs-strip" style={{ width: '168px', flexShrink: 0, borderRight: '1px solid var(--border)', background: 'var(--bg2)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px' }}>
+            <div className="tp-thumbs-head" style={{ padding: '6px 4px', borderBottom: '1px solid var(--border)', fontSize: '11px', fontWeight: 700, color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '.06em', position: 'sticky', top: 0, background: 'var(--bg2)', zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
               Pages {loading && <Loader2 size={11} className="spin" />}
             </div>
             {pages.map(p => {
@@ -483,10 +483,10 @@ export default function RedactToolPage({
           </div>
 
           {/* ════ Panel 3 — Preview workspace ════ */}
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--bg3)' }}>
+          <div className="tp-preview-panel" style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--bg3)' }}>
 
             {/* Header bar */}
-            <div style={{ padding: '8px 16px', borderBottom: '1px solid var(--border)', background: 'var(--bg2)', display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
+            <div className="tp-preview-head" style={{ padding: '8px 16px', borderBottom: '1px solid var(--border)', background: 'var(--bg2)', display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
               <span style={{ fontSize: '13px', color: 'var(--text)', fontWeight: 600 }}>Page {activePage} of {pages.length}</span>
               <span style={{ fontSize: '12px', color: canRedact ? 'var(--red)' : 'var(--text3)' }}>
                 {canRedact ? `● ${activeTerms.length} term${activeTerms.length === 1 ? '' : 's'}, ${regions.length} box${regions.length === 1 ? '' : 'es'}` : '○ no redactions set'}
@@ -507,7 +507,7 @@ export default function RedactToolPage({
             </div>
 
             {/* Preview area */}
-            <div style={{ flex: 1, overflowY: 'auto', padding: '16px 24px', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', minHeight: 0 }}>
+            <div className="tp-preview-body" style={{ flex: 1, overflowY: 'auto', padding: '16px 24px', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', minHeight: 0 }}>
               {!pages.length ? (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%', color: 'var(--text3)' }}>
                   <Loader2 size={26} color="var(--red)" className="spin" style={{ marginBottom: '10px' }} />

@@ -100,7 +100,7 @@ function ItemRow({ item, onDownload, onCancel, onRetry, onRemove }) {
         listStyle: 'none',
       }}
     >
-      <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+      <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
         {status === 'done' ? (
           <CheckCircle size={20} color="var(--green)" style={{ flexShrink: 0 }} />
         ) : status === 'error' ? (
@@ -109,7 +109,7 @@ function ItemRow({ item, onDownload, onCancel, onRetry, onRemove }) {
           <FileText size={20} color="var(--text3)" style={{ flexShrink: 0 }} />
         )}
 
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ flex: '1 1 160px', minWidth: 0 }}>
           <div
             style={{
               fontSize: '14px',
@@ -125,7 +125,7 @@ function ItemRow({ item, onDownload, onCancel, onRetry, onRemove }) {
           <div style={{ fontSize: '12px', color, marginTop: '2px' }}>{text}</div>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginLeft: 'auto' }}>
           {status === 'done' && (
             <button
               type="button"

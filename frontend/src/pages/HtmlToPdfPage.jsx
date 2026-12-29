@@ -362,17 +362,17 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
   // ─────────────────────────────────────────────────────────────────────────────
   if (viewMode === 'studio') {
     return (
-      <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--bg)', overflow: 'hidden' }}>
+      <div className="tp-page-root" style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--bg)', overflow: 'hidden' }}>
         <TopBar
           title={tool?.label || 'HTML to PDF'}
           subtitle="Live Webpage Conversion Studio"
           onBack={() => setViewMode('initial')}
         />
 
-        <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
+        <div className="tp-split-wrap" style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
           
           {/* ── Left Sidebar (Options & Conversion) ── */}
-          <div style={{
+          <div className="tp-controls-panel" style={{
             width: '350px',
             minWidth: '330px',
             background: 'var(--bg2)',
@@ -644,7 +644,7 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
           </div>
 
           {/* ── Right Panel (Live Preview) ── */}
-          <div style={{
+          <div className="tp-preview-panel" style={{
             flex: 1,
             background: 'var(--bg3)',
             display: 'flex',
@@ -652,7 +652,7 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
             overflow: 'hidden',
           }}>
             {/* Preview Toolbar */}
-            <div style={{
+            <div className="tp-preview-head" style={{
               height: '42px',
               background: 'var(--bg2)',
               borderBottom: '1px solid var(--border)',

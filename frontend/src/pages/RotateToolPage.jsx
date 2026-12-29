@@ -57,6 +57,10 @@ const CSS = `
   .mp-side:not(.open){border-bottom:none}
   .mp-side .mp-foot{display:none}
   .mp-canvas{flex:1;min-height:0;height:auto;overflow-y:auto;padding:12px 14px 110px}
+  .mp-grid{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:12px;margin:0 !important}
+  .mp-card{width:100% !important;padding:0 0 12px !important}
+  .mp-card-inner,.mp-pill{width:100% !important}
+  .mp-thumb{width:100% !important;height:auto !important;aspect-ratio:7 / 9}
   .mp-foot-mobile{position:fixed;bottom:0;left:0;right:0;z-index:90;background:var(--bg2);border-top:1px solid var(--border);padding:10px 16px max(10px,env(safe-area-inset-bottom));box-shadow:0 -6px 20px rgba(0,0,0,.25);display:flex;flex-direction:column;gap:8px}
 }
 `
@@ -87,7 +91,7 @@ const PageCard = React.memo(function PageCard({ pg, num, src, docN, color, h }) 
   const sideways = pg.rotation % 180 !== 0
   return (
     <div className="mp-card" style={{ position:'relative', width:W + 20, padding:'0 10px 16px' }} title={src}>
-      <div style={{ position:'relative', width:W }}>
+      <div className="mp-card-inner" style={{ position:'relative', width:W }}>
         <div className="mp-thumb" onClick={() => h.zoom(pg.id)}
           style={{ width:W, height:H, borderRadius:10, overflow:'hidden', border:`3px solid ${color}`, background:'var(--bg3)', display:'flex', alignItems:'center', justifyContent:'center', transition:'border-color .15s', cursor:'pointer' }}>
           {pg.thumb
@@ -108,7 +112,7 @@ const PageCard = React.memo(function PageCard({ pg, num, src, docN, color, h }) 
 
         {/* Page label and rotation badge */}
         <div style={{ textAlign:'center', marginTop:7, fontSize:11, fontWeight:600, color:'var(--text3)' }}>
-          <div style={{ width:W, boxSizing:'border-box', margin:'0 auto', padding:'3px 6px', borderRadius:6, background:color, color:'var(--ink-on-accent)', fontSize:11, fontWeight:700, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>
+          <div className="mp-pill" style={{ width:W, boxSizing:'border-box', margin:'0 auto', padding:'3px 6px', borderRadius:6, background:color, color:'var(--ink-on-accent)', fontSize:11, fontWeight:700, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>
             {num} · Doc {docN} p.{pg.origIdx + 1}
           </div>
           {pg.rotation !== 0 && <div style={{ marginTop:3, color:'var(--brand)', fontWeight:700 }}>{pg.rotation}°</div>}
@@ -318,7 +322,9 @@ export default function RotateToolPage({ onBack, initialFiles }) {
         <aside className={`mp-side${isFilesOpen ? ' open' : ''}`}>
           {/* Mobile expandable strip */}
           {files.length > 0 && (
-            <div className="mp-files-bar" onClick={() => setFilesOpen(o => !o)}>
+            <div className="mp-files-bar" role="button" tabIndex={0} aria-expanded={isFilesOpen}
+              onClick={() => setFilesOpen(o => !o)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFilesOpen(o => !o) } }}>
               <div style={{ display:'flex', alignItems:'center', gap:8, flex:1, minWidth:0 }}>
                 <FileText size={15} color="var(--brand)" style={{ flexShrink:0 }}/>
                 <span style={{ fontSize:13, fontWeight:600, color:'var(--text)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
@@ -436,7 +442,7 @@ export default function RotateToolPage({ onBack, initialFiles }) {
                 Every page of every PDF shows up here.<br/>Hover over any page to rotate, or use the sidebar buttons.
               </div>
             ) : (
-              <div style={{ display:'grid', gridTemplateColumns:`repeat(auto-fill, ${W + 20}px)`, justifyContent:'start', margin:'0 -10px' }}>
+              <div className="mp-grid" style={{ display:'grid', gridTemplateColumns:`repeat(auto-fill, ${W + 20}px)`, justifyContent:'start', margin:'0 -10px' }}>
                 {pages.map((pg, i) => {
                   const f = fileMap.get(pg.fileId)
                   return (

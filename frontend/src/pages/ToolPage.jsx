@@ -1014,7 +1014,7 @@ function LegacyToolPageInner({ toolId, initialFiles, onBack, dark, onToggleTheme
                 <Info size={13} color="var(--accent2)" style={{ flexShrink:0 }}/>
                 <span>If your PDF contains multiple languages (Arabic, CJK, Hindi, Cyrillic, etc.) or is scanned, please select <strong>OCR Mode</strong>.</span>
               </div>
-              <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'12px' }}>
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(220px, 1fr))', gap:'12px' }}>
               <button
                 type="button"
                 onClick={() => setExcelMode('standard')}
@@ -1071,7 +1071,7 @@ function LegacyToolPageInner({ toolId, initialFiles, onBack, dark, onToggleTheme
                 </div>
               )}
 
-              <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'12px' }}>
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(220px, 1fr))', gap:'12px' }}>
                 {/* 1. Quick Convert Card */}
                 <button
                   type="button"

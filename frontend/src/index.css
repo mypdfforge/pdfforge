@@ -239,9 +239,17 @@ input::placeholder, textarea::placeholder { color:var(--text3); }
   .filter-bar .seg-categories::-webkit-scrollbar { display:none; }
   .filter-bar .seg-categories button { flex-shrink:0; }
 
-  /* Classic ToolPage responsive preview split */
+  /* Classic ToolPage & 2/3-panel standalone tools mobile layout */
+  .tp-page-root { height:auto !important; min-height:100vh; min-height:100dvh; overflow:visible !important; }
   .tp-split-wrap { flex-direction:column !important; height:auto !important; overflow:visible !important; }
-  .tp-controls-panel { width:100% !important; border-right:none !important; border-bottom:1px solid var(--border) !important; }
+  .tp-controls-panel { width:100% !important; min-width:0 !important; max-height:none !important; overflow:visible !important; border-right:none !important; border-bottom:1px solid var(--border) !important; }
+  .tp-thumbs-strip { width:100% !important; flex-direction:row !important; overflow-x:auto !important; overflow-y:hidden !important; align-items:flex-start !important; border-right:none !important; border-bottom:1px solid var(--border) !important; padding:8px 12px !important; -webkit-overflow-scrolling:touch; }
+  .tp-thumbs-strip .tp-thumbs-head { display:none !important; }
+  .tp-thumbs-strip > div:not(.tp-thumbs-head) { width:76px; flex-shrink:0; }
+  .tp-results-panel { width:100% !important; max-height:220px; border-right:none !important; border-bottom:1px solid var(--border) !important; }
+  .tp-preview-panel { width:100% !important; flex:none !important; min-height:420px; overflow:visible !important; }
+  .tp-preview-head { height:auto !important; min-height:42px; flex-wrap:wrap !important; gap:8px !important; padding:8px 12px !important; }
+  .tp-preview-body { padding:12px !important; overflow-x:auto !important; }
   .tp-preview-wrap { flex-direction:column !important; min-height:420px !important; }
   .tp-mini-sidebar { width:100% !important; max-height:180px !important; border-right:none !important; border-bottom:1px solid var(--border) !important; }
 }

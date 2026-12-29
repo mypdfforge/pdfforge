@@ -122,7 +122,7 @@ export default function StampToolPage({ onBack, initialFiles, dark, onToggleThem
   const ink = 'var(--text)'
 
   return (
-    <div style={{ height:'100vh', background:'var(--bg)', display:'flex', flexDirection:'column', overflow:'hidden' }}>
+    <div className="tp-page-root" style={{ height:'100vh', background:'var(--bg)', display:'flex', flexDirection:'column', overflow:'hidden' }}>
       <canvas aria-hidden="true" ref={cvRef} style={{ display:'none' }}/>
       <TopBar onBack={onBack} title="◆ Add Stamp" subtitle="Stamp APPROVED, REJECTED, CONFIDENTIAL and more"
         dark={dark} onToggleTheme={onToggleTheme} onGoHome={onGoHome}
@@ -137,10 +137,10 @@ export default function StampToolPage({ onBack, initialFiles, dark, onToggleThem
           icon={<span style={{ fontSize:'20px' }}>◆</span>}
         />
       ) : (
-        <div style={{ display:'flex', flex:1, overflow:'hidden', minHeight:0 }}>
+        <div className="tp-split-wrap" style={{ display:'flex', flex:1, overflow:'hidden', minHeight:0 }}>
 
           {/* ━━ Panel 1: Settings (312px, 8px grid) ━━ */}
-          <div style={{ width:'312px', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'16px', display:'flex', flexDirection:'column', gap:'16px', background:'var(--bg2)' }}>
+          <div className="tp-controls-panel" style={{ width:'312px', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'16px', display:'flex', flexDirection:'column', gap:'16px', background:'var(--bg2)' }}>
             <div style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', display:'flex', alignItems:'center', justifyContent:'space-between', gap:'8px' }}>
               <span style={{ display:'flex', alignItems:'center', gap:'8px', fontSize:'12px', fontWeight:500, color:ink, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
                 <FileText size={14} color="var(--brand)" style={{ flexShrink:0 }} />
@@ -239,8 +239,8 @@ export default function StampToolPage({ onBack, initialFiles, dark, onToggleThem
           </div>
 
           {/* ━━ Panel 2: Thumbnail strip (168px) — scrolls independently ━━ */}
-          <div style={{ width:'168px', flexShrink:0, borderRight:'1px solid var(--border)', background:'var(--bg2)', overflowY:'auto', display:'flex', flexDirection:'column', gap:'8px', padding:'8px' }}>
-            <div style={{ padding:'6px 4px', borderBottom:'1px solid var(--border)', fontSize:'11px', fontWeight:700, color:ink, textTransform:'uppercase', letterSpacing:'.06em', position:'sticky', top:0, background:'var(--bg2)', zIndex:1, display:'flex', alignItems:'center', justifyContent:'center', gap:'6px' }}>
+          <div className="tp-thumbs-strip" style={{ width:'168px', flexShrink:0, borderRight:'1px solid var(--border)', background:'var(--bg2)', overflowY:'auto', display:'flex', flexDirection:'column', gap:'8px', padding:'8px' }}>
+            <div className="tp-thumbs-head" style={{ padding:'6px 4px', borderBottom:'1px solid var(--border)', fontSize:'11px', fontWeight:700, color:ink, textTransform:'uppercase', letterSpacing:'.06em', position:'sticky', top:0, background:'var(--bg2)', zIndex:1, display:'flex', alignItems:'center', justifyContent:'center', gap:'6px' }}>
               Pages {loading && <Loader2 size={11} className="spin"/>}
             </div>
             {pages.map(p=>{
@@ -260,8 +260,8 @@ export default function StampToolPage({ onBack, initialFiles, dark, onToggleThem
           </div>
 
           {/* ━━ Panel 3: Large preview workspace ━━ */}
-          <div style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden', background:'var(--bg3)' }}>
-            <div style={{ padding:'8px 16px', borderBottom:'1px solid var(--border)', background:'var(--bg2)', display:'flex', alignItems:'center', gap:'12px', flexShrink:0 }}>
+          <div className="tp-preview-panel" style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden', background:'var(--bg3)' }}>
+            <div className="tp-preview-head" style={{ padding:'8px 16px', borderBottom:'1px solid var(--border)', background:'var(--bg2)', display:'flex', alignItems:'center', gap:'12px', flexShrink:0 }}>
               <span style={{ fontSize:'13px', color:ink, fontWeight:600 }}>Page {activePage} of {pages.length}</span>
               <span style={{ fontSize:'12px', color:isPageSelected(activePage,pages.length,pagesRange)?'var(--green)':ink }}>
                 {isPageSelected(activePage,pages.length,pagesRange)?'● stamp applied':'○ no stamp'}
@@ -280,7 +280,7 @@ export default function StampToolPage({ onBack, initialFiles, dark, onToggleThem
             </div>
 
             {/* Preview — only this div scrolls */}
-            <div style={{ flex:1, overflowY:'auto', padding:'16px 24px', display:'flex', alignItems:'flex-start', justifyContent:'center', minHeight:0 }}>
+            <div className="tp-preview-body" style={{ flex:1, overflowY:'auto', padding:'16px 24px', display:'flex', alignItems:'flex-start', justifyContent:'center', minHeight:0 }}>
               {!pages.length ? (
                 <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', width:'100%', height:'100%', color:ink }}>
                   <Loader2 size={26} color="var(--brand)" className="spin" style={{ marginBottom:'10px' }}/><p style={{ fontSize:'13px', color:ink }}>Loading pages…</p>

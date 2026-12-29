@@ -122,10 +122,10 @@ export function useBatchRun(onError) {
 }
 
 // ── layout ───────────────────────────────────────────────────────────────────
-function buildRows(files, cols) {
+function buildRows(files, cols, headH = HEAD_H) {
   const rows = []; let top = 0
   files.forEach((f, fi) => {
-    rows.push({ kind: 'head', f, fi, top, h: HEAD_H }); top += HEAD_H
+    rows.push({ kind: 'head', f, fi, top, h: headH }); top += headH
     for (let s = 0; s < f.count; s += cols) { rows.push({ kind: 'row', f, fi, start: s, top, h: ROW_H }); top += ROW_H }
     top += SECTION_GAP
   })
@@ -136,11 +136,11 @@ function FileHead({ f, n, extra, sticky }) {
   return (
     <div className="bw-head" style={{ borderBottomColor: f.color, ...(sticky ? { boxShadow: '0 4px 14px rgba(0,0,0,.25)' } : null) }}>
       <FileText size={14} color={f.color} style={{ flexShrink: 0 }} />
-      <strong style={{ fontSize: 13, color: 'var(--text)' }}>Doc {n}</strong>
+      <strong style={{ fontSize: 13, color: 'var(--text)', whiteSpace: 'nowrap', flexShrink: 0 }}>Doc {n}</strong>
       <span title={f.name} className="bw-ellip" style={{ fontSize: 12, color: 'var(--text2)', minWidth: 0 }}>{f.name}</span>
-      <span style={{ fontSize: 11, color: 'var(--text3)', flexShrink: 0 }}>{f.count} pg</span>
-      <span style={{ flex: 1 }} />
-      {extra}
+      <span style={{ fontSize: 11, color: 'var(--text3)', flexShrink: 0, whiteSpace: 'nowrap' }}>{f.count} pg</span>
+      <span className="bw-head-spacer" style={{ flex: 1 }} />
+      {extra && <div className="bw-head-extra">{extra}</div>}
     </div>
   )
 }
@@ -151,19 +151,21 @@ export default function BatchLayout({ title, subtitle, topProps, batch, sideTop,
   const [scrollTop, setScrollTop] = useState(0)
   const [size, setSize] = useState({ w: 800, h: 600 })
   const [openId, setOpenId] = useState(null)
+  const [controlsOpen, setControlsOpen] = useState(false)
 
   useEffect(() => {
     const el = scroller.current; if (!el) return
     const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }))
     ro.observe(el); return () => ro.disconnect()
-  }, [])
+  }, [files.length > 0])
   const scrollRaf = useRef(0)
   const onScroll = e => { const t = e.currentTarget.scrollTop; if (scrollRaf.current) return; scrollRaf.current = requestAnimationFrame(() => { scrollRaf.current = 0; setScrollTop(t) }) }
   useEffect(() => () => cancelAnimationFrame(scrollRaf.current), [])
   useEffect(() => { if (files.length && !files.some(f => f.id === openId)) setOpenId(files[0].id); if (!files.length) setOpenId(null) }, [files, openId])
 
-  const cols = Math.max(1, Math.floor(size.w / CARD_W))
-  const { rows, total } = useMemo(() => buildRows(files, cols), [files, cols])
+  const cols = size.w <= 560 ? 2 : Math.max(1, Math.floor(size.w / CARD_W))
+  const headH = size.w <= 640 ? 60 : HEAD_H
+  const { rows, total } = useMemo(() => buildRows(files, cols, headH), [files, cols, headH])
   const over = ROW_H * 2
   const visible = rows.filter(r => r.top + r.h > scrollTop - over && r.top < scrollTop + size.h + over)
   let active = null
@@ -186,7 +188,21 @@ export default function BatchLayout({ title, subtitle, topProps, batch, sideTop,
       ) : (
       <>
       <div className="bw-wrap">
-        <aside className="bw-side">
+        <aside className={`bw-side${controlsOpen ? ' open' : ''}`}>
+          <div className="bw-mob-bar" role="button" tabIndex={0} aria-expanded={controlsOpen}
+            onClick={() => setControlsOpen(o => !o)}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setControlsOpen(o => !o) } }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+              <FileText size={15} color="var(--brand)" style={{ flexShrink: 0 }} />
+              <span className="bw-ellip" style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
+                {files.length} document{files.length !== 1 ? 's' : ''} · Options &amp; ranges
+              </span>
+            </div>
+            <button type="button" className="btn btn-ghost" style={{ height: 28, fontSize: 11, padding: '0 8px', flexShrink: 0 }}>
+              {controlsOpen ? 'Done ▲' : 'Options ▼'}
+            </button>
+          </div>
+          <div className="bw-side-inner">
           <div className="bw-top">
             {files.length === 0 ? (
               <div {...dz.getRootProps()} className={`bw-drop${dz.isDragActive ? ' on' : ''}`}>
@@ -232,6 +248,7 @@ export default function BatchLayout({ title, subtitle, topProps, batch, sideTop,
               )
             })}
           </div>
+          </div>
         </aside>
 
         <div {...canvasDz.getRootProps({ className: 'bw-canvaswrap' })} style={{ outline: canvasDz.isDragActive ? '2px dashed var(--brand)' : 'none', outlineOffset: -6 }}>
@@ -246,7 +263,7 @@ export default function BatchLayout({ title, subtitle, topProps, batch, sideTop,
                     <FileHead f={r.f} n={r.fi + 1} extra={headerExtra?.(r.f)} />
                   </div>
                 ) : (
-                  <div key={`r${r.f.id}:${r.start}`} style={{ position: 'absolute', top: r.top, left: 0, right: 0, height: r.h, display: 'flex' }}>
+                  <div key={`r${r.f.id}:${r.start}`} className="bw-row" style={{ position: 'absolute', top: r.top, left: 0, right: 0, height: r.h, display: 'flex' }}>
                     {Array.from({ length: Math.min(cols, r.f.count - r.start) }, (_, k) => r.start + k).map(i => (
                       <React.Fragment key={`${r.f.id}:${i}`}>
                         {renderCard({ f: r.f, n: r.fi + 1, i, thumb: thumbs[r.f.id]?.[i], color: r.f.color })}
@@ -403,6 +420,9 @@ const CSS = `
 .bw-root{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;background:var(--bg)}
 .bw-wrap{flex:1;min-height:0;display:flex}
 .bw-side{width:340px;flex-shrink:0;border-right:1px solid var(--border);background:var(--bg);overflow-y:auto;display:flex;flex-direction:column}
+.bw-side-inner{display:flex;flex-direction:column;flex:1 0 auto}
+.bw-mob-bar{display:none}
+.bw-head-extra{display:flex;align-items:center}
 .bw-top{display:flex;flex-direction:column;gap:10px;padding:12px;flex-shrink:0}
 .bw-list{display:flex;flex-direction:column;gap:8px;padding:0 12px 16px}
 .bw-drop{border:2px dashed var(--border2);background:var(--bg2);border-radius:10px;padding:18px 14px;text-align:center;cursor:pointer}
@@ -434,12 +454,20 @@ const CSS = `
 .bw-chipbtn{height:26px;padding:0 9px;border-radius:999px;border:1px solid var(--border);background:var(--bg);color:var(--text2);font-size:11px;font-weight:600;cursor:pointer}
 .bw-chipbtn:hover{border-color:var(--brand);color:var(--text)}
 @media (max-width:820px){
-  .bw-root{height:auto;min-height:100vh;overflow:visible}
-  .bw-wrap{flex-direction:column}
-  .bw-side{width:auto;max-height:48vh;border-right:none;border-bottom:1px solid var(--border)}
-  .bw-canvaswrap{height:62vh;flex:none}
-  .bw-bar{position:sticky;bottom:0;padding:8px 12px max(8px,env(safe-area-inset-bottom))}
+  .bw-root{height:100vh;height:100dvh;overflow:hidden}
+  .bw-wrap{flex-direction:column;flex:1;min-height:0;overflow:hidden}
+  .bw-side{width:100%;max-height:none;overflow:visible;border-right:none;border-bottom:1px solid var(--border);flex-shrink:0}
+  .bw-mob-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 14px;background:var(--bg2);cursor:pointer}
+  .bw-side-inner{display:none}
+  .bw-side.open .bw-side-inner{display:flex;flex-direction:column;max-height:46vh;overflow-y:auto;border-top:1px solid var(--border)}
+  .bw-canvaswrap{flex:1;min-height:0;height:auto}
+  .bw-canvas{padding:10px 12px 24px}
+  .bw-sticky{left:0;right:0;padding:0 12px}
+  .bw-row{justify-content:space-evenly}
+  .bw-card{width:auto !important;flex:1 1 0;min-width:0;padding:0 4px !important;display:flex;flex-direction:column;align-items:center}
+  .bw-bar{position:static;flex-shrink:0;padding:8px 12px max(8px,env(safe-area-inset-bottom))}
   .bw-bar-row{flex-direction:column;align-items:stretch;gap:8px}
+  .bw-bar-row > div:first-child{flex:0 0 auto !important}
   .bw-bar-btns{width:100%;display:flex;gap:6px;flex-wrap:nowrap}
   .bw-bar-btns .btn{
     flex:1 1 0;
@@ -456,6 +484,11 @@ const CSS = `
     white-space:normal;
     line-height:1.2;
   }
+}
+@media (max-width:640px){
+  .bw-head{height:auto;min-height:38px;flex-wrap:wrap;row-gap:4px;padding:6px 4px}
+  .bw-head-spacer{display:none}
+  .bw-head-extra{width:100%;justify-content:space-between}
 }
 `
 export { CSS as BATCH_CSS }

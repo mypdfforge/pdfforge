@@ -54,6 +54,7 @@ export default function FindReplaceToolPage({
   const [zoom, setZoom] = useState(1)
 
   const canvasRef = useRef(null)
+  const previewBodyRef = useRef(null)
   const sessionRef = useRef(null)
 
   const closeSession = useCallback(() => {
@@ -89,6 +90,9 @@ export default function FindReplaceToolPage({
       setActivePage(0)
       setActiveMatchIdx(0)
       setUncheckedIds(new Set())
+      const pw = s.doc.pages[0]?.width || 612
+      const cw = previewBodyRef.current?.clientWidth || (typeof window !== 'undefined' && window.innerWidth <= 768 ? window.innerWidth : 0)
+      if (cw && cw < pw + 40) setZoom(Math.max(0.45, +((cw - 24) / pw).toFixed(2)))
       setDocRev((r) => r + 1)
     } catch (e) {
       setErrMsg(friendlyError(e))
@@ -312,7 +316,7 @@ export default function FindReplaceToolPage({
   const canUndo = Boolean(session?.store?.canUndo) || redactUndoStack.length > 0
 
   return (
-    <div style={{ height: '100vh', background: 'var(--bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <div className="tp-page-root" style={{ height: '100vh', background: 'var(--bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <TopBar
         onBack={onBack}
         title="Find & Replace"
@@ -360,7 +364,7 @@ export default function FindReplaceToolPage({
           errors={errMsg}
         />
       ) : (
-        <div style={{ display: 'flex', flex: 1, overflow: 'hidden', minHeight: 0, position: 'relative' }}>
+        <div className="tp-split-wrap" style={{ display: 'flex', flex: 1, overflow: 'hidden', minHeight: 0, position: 'relative' }}>
           {loading && (
             <div style={{
               position: 'absolute', inset: 0, zIndex: 20, background: 'var(--scrim)',
@@ -372,7 +376,7 @@ export default function FindReplaceToolPage({
           )}
 
           {/* ═══ Panel 1: Find & Replace Controls (312px) ═══ */}
-          <div style={{
+          <div className="tp-controls-panel" style={{
             width: '312px', flexShrink: 0, borderRight: '1px solid var(--border)',
             overflowY: 'auto', padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px', background: 'var(--bg2)',
           }}>
@@ -506,7 +510,7 @@ export default function FindReplaceToolPage({
           </div>
 
           {/* ═══ Panel 2: Page-Grouped Results (250px) ═══ */}
-          <div style={{
+          <div className="tp-results-panel" style={{
             width: '250px', flexShrink: 0, borderRight: '1px solid var(--border)',
             display: 'flex', flexDirection: 'column', background: 'var(--bg)',
           }}>
@@ -594,9 +598,9 @@ export default function FindReplaceToolPage({
           </div>
 
           {/* ═══ Panel 3: Live Preview + Action Bar ═══ */}
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, background: 'var(--bg3)' }}>
+          <div className="tp-preview-panel" style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, background: 'var(--bg3)' }}>
             {/* Top preview toolbar */}
-            <div style={{
+            <div className="tp-preview-head" style={{
               height: '46px', borderBottom: '1px solid var(--border)', background: 'var(--bg2)',
               display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 14px', fontSize: '12px',
             }}>
@@ -638,8 +642,8 @@ export default function FindReplaceToolPage({
             </div>
 
             {/* Scrollable page canvas + match highlight overlays */}
-            <div style={{ flex: 1, overflow: 'auto', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: '20px' }}>
-              <div style={{ position: 'relative', display: 'inline-block', boxShadow: 'var(--shadow-page)', background: 'var(--paper)' }}>
+            <div ref={previewBodyRef} className="tp-preview-body" style={{ flex: 1, overflow: 'auto', display: 'flex', alignItems: 'flex-start', padding: '20px' }}>
+              <div style={{ position: 'relative', display: 'inline-block', margin: '0 auto', boxShadow: 'var(--shadow-page)', background: 'var(--paper)' }}>
                 <canvas
                   aria-label={`PDF page ${activePage + 1}`}
                   ref={canvasRef}

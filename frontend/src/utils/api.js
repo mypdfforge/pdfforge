@@ -14,6 +14,7 @@ export const pdfToJpg    = (file, onProgress)     => clientPdfToJpg(file, onProg
 export const downloadBlob = (data, filename, type='application/pdf') => {
   const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data],{type}))
   const a   = document.createElement('a')
-  a.href=url; a.download=filename; a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 10000)
+  a.href=url; a.download=filename
+  document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
 }

@@ -58,6 +58,10 @@ const CSS = `
   .mp-side:not(.open){border-bottom:none}
   .mp-side .mp-foot{display:none}
   .mp-canvas{flex:1;min-height:0;height:auto;overflow-y:auto;padding:12px 14px 110px}
+  .mp-grid{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:12px;margin:0 !important}
+  .mp-card{width:100% !important;padding:0 0 12px !important}
+  .mp-card-inner,.mp-pill{width:100% !important}
+  .mp-thumb,.mp-del-overlay{width:100% !important;height:auto !important;aspect-ratio:7 / 9}
   .mp-foot-mobile{position:fixed;bottom:0;left:0;right:0;z-index:90;background:var(--bg2);border-top:1px solid var(--border);padding:10px 14px max(10px,env(safe-area-inset-bottom));box-shadow:0 -6px 20px rgba(0,0,0,.25);display:flex;flex-direction:column;gap:8px}
 }
 `
@@ -101,7 +105,7 @@ const PageCard = React.memo(function PageCard({ pg, num, side, ghost, src, docN,
       {/* page-break marker: first card of a run from a new file. pointer-events:none so it never blocks a drop */}
       {start && <div style={{ position:'absolute', top:0, left:0, height:H, borderLeft:`2px dashed ${color}`, pointerEvents:'none', opacity:.8 }}/>}
       {side && <div style={{ position:'absolute', top:0, height:H, [side === 'before' ? 'left' : 'right']:2, width:4, borderRadius:2, background:'var(--brand)', boxShadow:'0 0 10px var(--brand)', animation:'mpPulse 1s ease infinite', zIndex:20 }}/>}
-      <div style={{ position:'relative', width:W }}>
+      <div className="mp-card-inner" style={{ position:'relative', width:W }}>
         <div className="mp-thumb" onClick={() => !pg.deleted && !pg.blank && h.zoom(pg.id)}
           style={{ width:W, height:H, borderRadius:10, overflow:'hidden', border:`3px solid ${color}`, background:'var(--bg3)', display:'flex', alignItems:'center', justifyContent:'center', transition:'border-color .15s', cursor:'pointer' }}>
           {pg.blank
@@ -112,7 +116,7 @@ const PageCard = React.memo(function PageCard({ pg, num, side, ghost, src, docN,
             : <div style={{ width:'85%', height:'90%', borderRadius:4, background:'linear-gradient(90deg,var(--bg2) 25%,var(--bg3) 50%,var(--bg2) 75%)', backgroundSize:'200% 100%', animation:'shimmer 1.4s infinite' }}/>}
         </div>
         {pg.deleted ? (
-          <div style={{ position:'absolute', top:0, left:0, width:W, height:H, borderRadius:10, background:'rgba(0,0,0,.5)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:10 }}>
+          <div className="mp-del-overlay" style={{ position:'absolute', top:0, left:0, width:W, height:H, borderRadius:10, background:'rgba(0,0,0,.5)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:10 }}>
             <button className="btn btn-ghost" onClick={() => h.patch(pg.id, { deleted:false })} style={{ height:28, padding:'0 10px', fontSize:12 }}><Undo2 size={13}/> Undo</button>
           </div>
         ) : (
@@ -125,7 +129,7 @@ const PageCard = React.memo(function PageCard({ pg, num, side, ghost, src, docN,
           </div>
         )}
         <div style={{ textAlign:'center', marginTop:7, fontSize:11, fontWeight:600, color:'var(--text3)' }}>
-          <div style={{ width:W, boxSizing:'border-box', margin:'0 auto', padding:'3px 6px', borderRadius:6, background:color, color:'var(--ink-on-accent)', fontSize:11, fontWeight:700, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', opacity: pg.deleted ? .5 : 1 }}>
+          <div className="mp-pill" style={{ width:W, boxSizing:'border-box', margin:'0 auto', padding:'3px 6px', borderRadius:6, background:color, color:'var(--ink-on-accent)', fontSize:11, fontWeight:700, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', opacity: pg.deleted ? .5 : 1 }}>
             {pg.deleted ? 'Removed' : `${num} · Doc ${docN} ${pg.blank ? 'blank' : `p.${pg.origIdx + 1}`}`}
           </div>
           {(pg.dup || pg.rotation !== 0) && !pg.deleted && (
@@ -488,7 +492,7 @@ export default function MergeToolPage({ onBack, initialFiles, organize = false, 
             ) : (
               <>
                 {/* one continuous grid; empty space at the end = drop after the last page */}
-                <div style={{ display:'grid', gridTemplateColumns:`repeat(auto-fill, ${W + 20}px)`, justifyContent:'start', margin:'0 -10px' }}
+                <div className="mp-grid" style={{ display:'grid', gridTemplateColumns:`repeat(auto-fill, ${W + 20}px)`, justifyContent:'start', margin:'0 -10px' }}
                   onDragOver={e => { if (dragId.current && e.target === e.currentTarget) { e.preventDefault(); h.slot(pages[pages.length - 1].id, true) } }}
                   onDrop={e => e.target === e.currentTarget && h.dropAt(e, pages[pages.length - 1].id, true)}>
                   {pages.map((pg, i) => {

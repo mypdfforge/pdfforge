@@ -445,5 +445,12 @@
   .lp-proof .lp-sticker { right: 6px; }
 }
 @media (max-width: 600px) {
+  .lp-wrap { padding: 0 14px; }
+  .lp-nav .lp-wrap { gap: 8px; height: 56px; }
+  .lp-logo { font-size: 17px; gap: 7px; min-width: 0; }
+  .lp-logo img { width: 24px; height: 24px; }
+  .lp-nav-actions { gap: 6px; flex-shrink: 0; }
+  .lp-icon-btn { height: 32px; padding: 0 8px; }
+  .lp-btn.sm { padding: 6px 9px; font-size: 11px; white-space: nowrap; }
   .lp-tools-grid { grid-template-columns: 1fr; }
 }
