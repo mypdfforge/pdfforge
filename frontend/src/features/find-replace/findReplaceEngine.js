@@ -79,8 +79,41 @@ function blockMatchRect(doc, block, start, end) {
   return { x: block.x, y: block.bottom, w: Math.max(20, block.width), h: Math.max(12, size * 1.3) }
 }
 
+/** Map a match span [start, end) in `fullText` onto rendered `lines` using exact measurer widths. */
+export function measureMatchRect(lines, style, fullText, start, end, widthFn) {
+  if (!lines?.length || !widthFn) return null
+  let cursor = 0
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const lt = line.text || ''
+    // Advance past spaces/newlines that wrapText dropped at a line break.
+    let idx = lt ? fullText.indexOf(lt, cursor) : cursor
+    if (idx < 0) {
+      while (cursor < fullText.length && /\s/.test(fullText[cursor])) cursor++
+      idx = cursor
+    }
+    const lineEnd = idx + lt.length
+    if (start < lineEnd && end > idx) {
+      const localStart = Math.max(0, start - idx)
+      const localEnd = Math.min(lt.length, end - idx)
+      const ls = line.tw ? { ...style, wordSpacing: (style.wordSpacing || 0) + line.tw } : style
+      const dx0 = localStart > 0 ? widthFn(lt.slice(0, localStart), ls) : 0
+      const dx1 = widthFn(lt.slice(0, localEnd), ls)
+      const sz = style?.size || 10
+      return {
+        x: line.x + dx0,
+        y: line.baseline - sz * 0.22,
+        w: Math.max(2, dx1 - dx0),
+        h: Math.max(8, sz * 1.02),
+      }
+    }
+    cursor = lineEnd
+  }
+  return null
+}
+
 /** Find all matches across the document (respecting reflow blocks vs standalone elements). */
-export function findMatches(doc, query, opts = {}, activePageIdx = null) {
+export function findMatches(doc, query, opts = {}, activePageIdx = null, layoutOpts = null) {
   if (!doc || !query) return { matches: [], error: null }
   const { pattern, error } = buildPattern(query, opts)
   if (error || !pattern) return { matches: [], error }
@@ -124,19 +157,43 @@ export function findMatches(doc, query, opts = {}, activePageIdx = null) {
     }
   }
 
+  const sq = doc.flow?.squeeze ?? null
   for (const id of doc.order || []) {
     const el = doc.els?.[id]
-    if (!el || el.deleted || (doc.mode === 'reflow' && inBlock.has(id)) || !pageOk(el.page)) continue
+    if (!el || el.deleted || (doc.mode === 'reflow' && inBlock.has(id))) continue
+    const sh = layoutOpts?.cascade?.shifts?.get(id)
+    const elPage = sh?.page ?? el.page
+    if (!pageOk(elPage)) continue
+    const useLayout = Boolean(
+      layoutOpts?.measurer &&
+      layoutOpts?.layoutElement &&
+      (!el.locked || el.cover) &&
+      (layoutOpts.isChanged ? layoutOpts.isChanged(el) : el.text !== el.originalText || (sh && (Math.abs(sh.dy) >= 0.01 || sh.page !== (el.origPage ?? el.page))))
+    )
+    let layoutStyle = el.style
+    let placedLines = null
     const text = el.text || ''
     pattern.lastIndex = 0
     let m, occ = 0
     while ((m = pattern.exec(text)) !== null) {
       if (m[0].length === 0) { pattern.lastIndex++; continue }
       const start = m.index, end = start + m[0].length
+      let rect = null
+      if (useLayout) {
+        if (!placedLines) {
+          layoutStyle = sq ? { ...el.style, size: Math.max(6, el.style.size + sq.sizeDelta), lineHeight: el.style.lineHeight * sq.lineHeightK } : el.style
+          const wrap = el.wrap || !!doc.flow?.enabled
+          placedLines = layoutOpts.layoutElement(
+            { ...el, style: layoutStyle, wrap, maxW: Math.max(20, el.maxW), baseline: sh?.baseline ?? el.baseline },
+            layoutOpts.measurer
+          ).lines
+        }
+        rect = measureMatchRect(placedLines, layoutStyle, text, start, end, (t, st) => layoutOpts.measurer.width(t, st))
+      }
       const snip = makeSnippet(text, start, end)
       matches.push({
         id: `el:${id}:${occ}`,
-        page: el.page,
+        page: elPage,
         targetType: 'el',
         targetId: id,
         occurrenceIdx: occ,
@@ -146,7 +203,8 @@ export function findMatches(doc, query, opts = {}, activePageIdx = null) {
         ...snip,
         locked: Boolean(el.locked),
         lockReason: el.locked || null,
-        rect: elMatchRect(el, start, end),
+        rect: rect || elMatchRect(el, start, end),
+        ...(rect ? { layoutExact: true } : {}),
       })
       occ++
     }
@@ -156,53 +214,122 @@ export function findMatches(doc, query, opts = {}, activePageIdx = null) {
   return { matches, error: null }
 }
 
+/** Build baseline-grouped line runs from pdf.js text items so split words/kerning stay searchable. */
+export function buildPdfjsLineRuns(items) {
+  const raw = []
+  for (const item of items || []) {
+    if (!item?.str) continue
+    const [, , , sy, tx, ty] = item.transform
+    const size = Math.abs(sy) || 10
+    const w = Math.abs(item.width) || 0
+    raw.push({ str: item.str, fontName: item.fontName, tx, ty, size, w, h: Math.max(8, size * 1.15) })
+  }
+  const rows = []
+  for (const it of raw) {
+    const row = rows.find((r) => Math.abs(r.ty - it.ty) <= Math.max(1.5, Math.min(r.size, it.size) * 0.35))
+    if (row) row.items.push(it)
+    else rows.push({ ty: it.ty, size: it.size, items: [it] })
+  }
+  const runs = []
+  for (const row of rows) {
+    row.items.sort((a, b) => a.tx - b.tx)
+    let cur = null
+    for (const it of row.items) {
+      const prev = cur?.segments[cur.segments.length - 1]
+      const gap = prev ? it.tx - (prev.tx + prev.w) : 0
+      if (!cur || gap > 1.2 * Math.max(prev.size, it.size)) {
+        cur = { text: '', segments: [] }
+        runs.push(cur)
+      } else if (gap > 0.12 * it.size && !/\s$/.test(cur.text) && !/^\s/.test(it.str)) {
+        cur.segments.push({ text: ' ', start: cur.text.length, end: cur.text.length + 1, tx: prev.tx + prev.w, w: gap, ty: it.ty, h: it.h, size: it.size, fontName: it.fontName, isGap: true })
+        cur.text += ' '
+      }
+      const start = cur.text.length
+      cur.segments.push({ text: it.str, start, end: start + it.str.length, tx: it.tx, w: it.w, ty: it.ty, h: it.h, size: it.size, fontName: it.fontName, isGap: false })
+      cur.text += it.str
+    }
+  }
+  return runs
+}
+
+function segmentOffsetX(ctx, seg, localIdx, fontFor) {
+  if (localIdx <= 0) return 0
+  if (localIdx >= seg.text.length) return seg.w
+  if (ctx && !seg.isGap) {
+    ctx.font = fontFor(seg.fontName)
+    const total = ctx.measureText(seg.text).width
+    if (total > 0) return (ctx.measureText(seg.text.slice(0, localIdx)).width / total) * seg.w
+  }
+  return seg.w * (localIdx / Math.max(1, seg.text.length))
+}
+
 /**
- * Refine match bounding boxes using pdf.js `getTextContent()` for unmodified elements
- * so merged/hidden text runs don't skew substring x-offsets.
+ * Refine match bounding boxes using pdf.js `getTextContent()` + proportional glyph widths
+ * (normalized to each item's PDF width) for unmodified elements.
  */
 export async function refineMatchRectsFromPdfjs(pdfjsDoc, matches, doc) {
   if (!pdfjsDoc || !matches?.length) return matches
   const byPage = new Map()
   for (let i = 0; i < matches.length; i++) {
     const m = matches[i]
+    if (m.layoutExact) continue // keep exact layoutElement box for edited/shifted elements
     const el = m.targetType === 'el' ? doc?.els?.[m.targetId] : null
-    if (el && el.text !== el.originalText) continue // keep store box for in-memory edits
+    if (el && el.text !== el.originalText) continue
     if (!byPage.has(m.page)) byPage.set(m.page, [])
     byPage.get(m.page).push(i)
   }
 
+  const ctx = typeof document !== 'undefined' ? document.createElement('canvas').getContext('2d') : null
   const out = matches.slice()
   for (const [pageIdx, idxs] of byPage.entries()) {
     try {
       const page = await pdfjsDoc.getPage(pageIdx + 1)
-      const { items } = await page.getTextContent()
+      // Resolve page font objects so loadedName / bold / italic are available for measureText.
+      try { await page.getOperatorList?.() } catch {}
+      const { items, styles } = await page.getTextContent()
+      const fontCache = new Map()
+      const fontFor = (fontName) => {
+        if (fontCache.has(fontName)) return fontCache.get(fontName)
+        let fObj = null
+        try { if (page.commonObjs?.has(fontName)) fObj = page.commonObjs.get(fontName) } catch {}
+        const loaded = fObj?.loadedName && !fObj.missingFile ? `"${String(fObj.loadedName).replace(/["\\]/g, '')}", ` : ''
+        const weight = fObj?.bold ? '700 ' : ''
+        const italic = fObj?.italic ? 'italic ' : ''
+        const fallback = styles?.[fontName]?.fontFamily || 'sans-serif'
+        const spec = `${italic}${weight}100px ${loaded}${fallback}`
+        fontCache.set(fontName, spec)
+        return spec
+      }
+      const runs = buildPdfjsLineRuns(items)
       for (const i of idxs) {
         const m = out[i]
         const needle = (m.matchedText || '').toLowerCase()
         if (!needle) continue
         let best = null
         let bestDist = Infinity
-        for (const item of items) {
-          if (!item.str) continue
-          const pos = item.str.toLowerCase().indexOf(needle)
-          if (pos < 0) continue
-          const [, , , sy, tx, ty] = item.transform
-          const dist = Math.abs(ty - m.rect.y) * 4 + Math.abs(tx - m.rect.x)
-          if (dist < bestDist) {
-            bestDist = dist
-            const charW = item.str.length > 0 ? Math.abs(item.width) / item.str.length : 0
-            const h = Math.max(8, (Math.abs(sy) || 10) * 1.15)
-            best = {
-              x: tx + pos * charW,
-              y: ty - h * 0.18,
-              w: Math.max(6, m.matchedText.length * charW),
-              h,
+        for (const run of runs) {
+          const lower = run.text.toLowerCase()
+          let pos = lower.indexOf(needle)
+          while (pos !== -1) {
+            const end = pos + needle.length
+            const sSeg = run.segments.find((s) => pos >= s.start && pos < s.end)
+            const eSeg = run.segments.find((s) => end > s.start && end <= s.end)
+            if (sSeg && eSeg) {
+              const x0 = sSeg.tx + segmentOffsetX(ctx, sSeg, pos - sSeg.start, fontFor)
+              const x1 = eSeg.tx + segmentOffsetX(ctx, eSeg, end - eSeg.start, fontFor)
+              const h = Math.max(sSeg.h, eSeg.h)
+              const y = sSeg.ty - h * 0.18
+              const dist = Math.abs(y - m.rect.y) * 4 + Math.abs(x0 - m.rect.x)
+              if (dist < bestDist) {
+                bestDist = dist
+                best = { x: x0, y, w: Math.max(2, x1 - x0), h }
+              }
             }
+            pos = lower.indexOf(needle, pos + Math.max(1, needle.length))
           }
         }
         if (best) out[i] = { ...m, rect: best }
       }
-      page.cleanup()
     } catch {
       // Keep fallback rect if pdf.js text extraction fails
     }
@@ -273,14 +400,14 @@ export function applyMatches(store, selectedMatches, replacement, opts = {}, lab
   const { pattern, error } = buildPattern(opts.query, opts)
   if (error || !pattern) return { replaced: 0, skippedLocked: 0, overflowCount: 0 }
 
-  const coverLocked = Boolean(opts.coverLocked)
+  const canCover = typeof opts.coverLocked === 'function' ? opts.coverLocked : () => Boolean(opts.coverLocked)
   const sampledColors = opts.sampledColors || opts.coverColors // Map<key, { bg, fg }> or legacy Map<id, bg>
 
   // Group selected occurrence indices by target key (`block:id` or `el:id`)
   const byTarget = new Map()
   let skippedLocked = 0
   for (const m of selectedMatches) {
-    if (m.locked && !coverLocked) { skippedLocked++; continue }
+    if (m.locked && !canCover(m.lockReason)) { skippedLocked++; continue }
     const key = `${m.targetType}:${m.targetId}`
     if (!byTarget.has(key)) byTarget.set(key, new Set())
     byTarget.get(key).add(m.occurrenceIdx)
@@ -312,7 +439,7 @@ export function applyMatches(store, selectedMatches, replacement, opts = {}, lab
       const occSet = byTarget.get(`el:${id}`)
       if (!occSet) continue
       const e = els[id]
-      if (!e || e.deleted || (e.locked && !coverLocked)) continue
+      if (!e || e.deleted || (e.locked && !canCover(e.locked))) continue
       const nextText = replaceSelected(e.text, occSet)
       if (nextText !== e.text) {
         const sampled = sampledColors?.get(`el:${id}`) ?? sampledColors?.get(id)
@@ -414,14 +541,85 @@ export async function runOcrToSearchablePdf(bytes, onProgress, language = 'eng')
   return outBytes
 }
 
+function segmentCharBounds(ctx, seg, fontFor) {
+  const len = seg.text.length
+  if (!len) return []
+  let ratios = null
+  if (ctx && !seg.isGap && len > 1) {
+    ctx.font = fontFor(seg.fontName)
+    const total = ctx.measureText(seg.text).width
+    // Ignore constant-width canvas mocks (e.g. headless tests) so chars keep distinct spans.
+    if (total > 0 && ctx.measureText(seg.text.slice(0, 1)).width < total) {
+      ratios = Array.from({ length: len + 1 }, (_, k) =>
+        k === 0 ? 0 : k === len ? 1 : ctx.measureText(seg.text.slice(0, k)).width / total
+      )
+    }
+  }
+  return Array.from({ length: len }, (_, k) => ({
+    ch: seg.text[k],
+    x0: seg.tx + seg.w * (ratios ? ratios[k] : k / len),
+    x1: seg.tx + seg.w * (ratios ? ratios[k + 1] : (k + 1) / len),
+  }))
+}
+
+/** Collect unredacted, horizontal text chunks from pdf.js items for an invisible 3 Tr search layer. */
+export function extractUnredactedTextSpans(items, rects, padX = 0.75, padY = 1, ctx = null, fontFor = () => '100px sans-serif') {
+  const padded = (rects || []).map((r) => ({
+    x0: Math.min(r.x, r.x + r.w) - padX,
+    y0: Math.min(r.y, r.y + r.h) - padY,
+    x1: Math.max(r.x, r.x + r.w) + padX,
+    y1: Math.max(r.y, r.y + r.h) + padY,
+  }))
+  const horizontal = (items || []).filter((it) => {
+    if (!it?.str) return false
+    const [a, b, c] = it.transform
+    return a > 0 && Math.abs(b) <= 0.01 && Math.abs(c) <= 0.01
+  })
+  const hitsBox = (x0, x1, y0, y1) =>
+    padded.some((p) => x1 > p.x0 && x0 < p.x1 && y1 > p.y0 && y0 < p.y1)
+
+  const spans = []
+  for (const run of buildPdfjsLineRuns(horizontal)) {
+    let cur = null
+    const flush = () => {
+      if (!cur) return
+      const trimmed = cur.text.trim()
+      if (trimmed) spans.push({ text: trimmed, x: cur.x0, y: cur.ty, w: Math.max(1, cur.x1 - cur.x0), size: cur.size })
+      cur = null
+    }
+    for (const seg of run.segments) {
+      const cy0 = seg.ty - seg.size * 0.2
+      const cy1 = seg.ty + seg.size * 0.8
+      if (seg.isGap) {
+        if (cur && !hitsBox(seg.tx, seg.tx + seg.w, cy0, cy1)) cur.text += ' '
+        else flush()
+        continue
+      }
+      for (const ch of segmentCharBounds(ctx, seg, fontFor)) {
+        if (hitsBox(ch.x0, ch.x1, cy0, cy1)) { flush(); continue }
+        if (/\s/.test(ch.ch)) {
+          if (cur) cur.text += ' '
+          continue
+        }
+        if (!cur) cur = { text: ch.ch, x0: ch.x0, x1: ch.x1, ty: seg.ty, size: seg.size }
+        else { cur.text += ch.ch; cur.x1 = Math.max(cur.x1, ch.x1) }
+      }
+    }
+    flush()
+  }
+  return spans
+}
+
 /**
- * Permanently redact selected matches by drawing solid boxes and flattening only affected pages.
- * Adapted from pdfClient.js without modifying it.
+ * Permanently redact selected matches by drawing solid boxes and flattening only affected pages,
+ * then re-adding an invisible 3 Tr text layer strictly for characters outside all redaction rects.
  */
 export async function redactMatchesInPdf(bytes, matches, fillColor = 'black', onProgress) {
   if (!matches.length) throw new Error('No matches selected to redact.')
   const { L, pdfjs } = getGlobals()
   const fill = FILL_MAP[fillColor] || '#000000'
+  const padXPt = 0.75
+  const padYPt = 1
 
   const byPage = new Map()
   for (const m of matches) {
@@ -433,6 +631,9 @@ export async function redactMatchesInPdf(bytes, matches, fillColor = 'black', on
   const src = await L.PDFDocument.load(bytes)
   const out = await L.PDFDocument.create()
   const n = src.getPageCount()
+  const ctx2d = typeof document !== 'undefined' ? document.createElement('canvas').getContext('2d') : null
+  let searchFont = null
+  let searchChars = null
 
   try {
     const keep = []
@@ -445,6 +646,8 @@ export async function redactMatchesInPdf(bytes, matches, fillColor = 'black', on
       if (!rects) { out.addPage(copied[ci++]); continue }
 
       const page = await pjsDoc.getPage(i + 1)
+      let tcItems = []
+      try { tcItems = (await page.getTextContent()).items || [] } catch {}
       const vp = page.getViewport({ scale: FLATTEN_SCALE })
       const cv = document.createElement('canvas')
       cv.width = Math.floor(vp.width)
@@ -455,21 +658,55 @@ export async function redactMatchesInPdf(bytes, matches, fillColor = 'black', on
       await page.render({ canvasContext: ctx, viewport: vp }).promise
 
       ctx.fillStyle = fill
-      const pad = 2 * FLATTEN_SCALE
+      const padX = padXPt * FLATTEN_SCALE
+      const padY = padYPt * FLATTEN_SCALE
       for (const r of rects) {
         const [x0, y0] = vp.convertToViewportPoint(r.x, r.y)
         const [x1, y1] = vp.convertToViewportPoint(r.x + r.w, r.y + r.h)
-        const left = Math.min(x0, x1) - pad
-        const top = Math.min(y0, y1) - pad
-        const width = Math.abs(x1 - x0) + pad * 2
-        const height = Math.abs(y1 - y0) + pad * 2
+        const left = Math.min(x0, x1) - padX
+        const top = Math.min(y0, y1) - padY
+        const width = Math.abs(x1 - x0) + padX * 2
+        const height = Math.abs(y1 - y0) + padY * 2
         ctx.fillRect(left, top, width, height)
       }
 
       const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.92))
       const img = await out.embedJpg(new Uint8Array(await blob.arrayBuffer()))
       const v1 = page.getViewport({ scale: 1 })
-      out.addPage([v1.width, v1.height]).drawImage(img, { x: 0, y: 0, width: v1.width, height: v1.height })
+      const outPage = out.addPage([v1.width, v1.height])
+      outPage.drawImage(img, { x: 0, y: 0, width: v1.width, height: v1.height })
+
+      const spans = extractUnredactedTextSpans(tcItems, rects, padXPt, padYPt, ctx2d)
+      if (spans.length && L.PDFOperator && L.PDFName && L.PDFNumber && L.StandardFonts) {
+        if (!searchFont) {
+          searchFont = await out.embedFont(L.StandardFonts.Helvetica)
+          searchChars = new Set(searchFont.getCharacterSet())
+        }
+        const fontKey = outPage.node.newFontDictionary(searchFont.name, searchFont.ref)
+        const op = (name, ...args) => L.PDFOperator.of(name, args)
+        const num = (v) => L.PDFNumber.of(Number.isFinite(v) ? v : 0)
+        const ops = [op('q'), op('Tr', num(3))]
+        for (const sp of spans) {
+          let safe = ''
+          for (const ch of sp.text) if (searchChars.has(ch.codePointAt(0))) safe += ch
+          safe = safe.trim()
+          if (!safe) continue
+          const natural = searchFont.widthOfTextAtSize(safe, sp.size)
+          if (natural <= 0) continue
+          const tz = Math.max(10, Math.min(400, (sp.w / natural) * 100))
+          ops.push(
+            op('BT'),
+            op('Tf', fontKey, num(sp.size)),
+            op('Tz', num(tz)),
+            op('Tm', num(1), num(0), num(0), num(1), num(sp.x), num(sp.y)),
+            op('Tj', searchFont.encodeText(safe)),
+            op('ET'),
+          )
+        }
+        ops.push(op('Q'))
+        outPage.pushOperators(...ops)
+      }
+
       cv.width = 0
       page.cleanup()
       onProgress?.(`Redacting page ${i + 1} of ${n}…`)

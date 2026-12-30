@@ -1,13 +1,16 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { useDropzone } from 'react-dropzone'
 import {
-  Search, Replace, Undo2, Download, ChevronLeft, ChevronRight,
+  Search, Replace, Undo2, Redo2, Download, ChevronLeft, ChevronRight,
   ZoomIn, ZoomOut, FileText, X, AlertTriangle, Loader2, ShieldAlert, SkipForward
 } from 'lucide-react'
 import TopBar from '../components/TopBar'
 import DropZone from '../components/DropZone'
 import { downloadBlob } from '../utils/api'
 import { openSession, friendlyError } from '../editor/session'
+import { canCoverLocked } from '../editor/ui-util.js'
+import { layoutElement } from '../editor/core/layout.ts'
+import { isChanged } from '../editor/core/plan.ts'
 import {
   findMatches, applyMatches, isScannedDoc, sampleElementColors,
   refineMatchRectsFromPdfjs, runOcrToSearchablePdf, redactMatchesInPdf,
@@ -29,7 +32,6 @@ export default function FindReplaceToolPage({
 }) {
   const [fileName, setFileName] = useState('')
   const [rawBytes, setRawBytes] = useState(null)
-  const [redactUndoStack, setRedactUndoStack] = useState([])
   const [session, setSession] = useState(null)
   const [docRev, setDocRev] = useState(0)
 
@@ -45,7 +47,6 @@ export default function FindReplaceToolPage({
   const [wholeWord, setWholeWord] = useState(false)
   const [regex, setRegex] = useState(false)
   const [scope, setScope] = useState('all') // 'all' | 'current'
-  const [coverLocked, setCoverLocked] = useState(false)
   const [fillColor, setFillColor] = useState('black')
 
   const [activePage, setActivePage] = useState(0) // 0-based
@@ -104,7 +105,6 @@ export default function FindReplaceToolPage({
 
   const openFile = useCallback(async (file) => {
     if (!file) return
-    setRedactUndoStack([])
     const buf = new Uint8Array(await file.arrayBuffer())
     await loadBytes(buf, file.name || 'document.pdf')
   }, [loadBytes])
@@ -136,8 +136,10 @@ export default function FindReplaceToolPage({
 
   const { matches: rawMatches, error: regexError } = useMemo(() => {
     if (!doc || !query) return { matches: [], error: null }
-    return findMatches(doc, query, searchOpts, scope === 'current' ? activePage : null)
-  }, [doc, query, searchOpts, scope, activePage])
+    const cascade = session && doc.mode === 'design' && doc.flow?.enabled ? session.store.cascade() : null
+    const layoutOpts = session ? { measurer: session.m, layoutElement, cascade, isChanged } : null
+    return findMatches(doc, query, searchOpts, scope === 'current' ? activePage : null, layoutOpts)
+  }, [session, doc, query, searchOpts, scope, activePage])
 
   const [matches, setMatches] = useState([])
   useEffect(() => {
@@ -206,13 +208,13 @@ export default function FindReplaceToolPage({
     if (!session || !targets.length) return
     setErrMsg('')
     const sampledColors = await sampleElementColors(session.pdf, session.doc, targets)
-    const res = applyMatches(session.store, targets, replacement, { ...searchOpts, coverLocked, sampledColors }, label)
+    const res = applyMatches(session.store, targets, replacement, { ...searchOpts, coverLocked: canCoverLocked, sampledColors }, label)
     setOverflowWarn(isSingle ? (w) => w + res.overflowCount : res.overflowCount)
     if (!res.replaced && res.skippedLocked) {
       setErrMsg(
         isSingle
-          ? `${targets[0].lockReason || 'This text is locked.'} Enable "Cover & replace locked text" or use Redact.`
-          : `Skipped ${res.skippedLocked} locked text element(s). Enable "Cover & replace locked text" to replace them.`
+          ? `${targets[0].lockReason || 'This text is locked.'} Use Redact instead.`
+          : `Skipped ${res.skippedLocked} locked text element(s) that cannot be covered safely.`
       )
       return
     }
@@ -234,23 +236,36 @@ export default function FindReplaceToolPage({
     jumpToMatch(activeMatchIdx + 1)
   }
 
-  const handleUndo = async () => {
-    if (!session) return
+  const handleUndo = useCallback(() => {
+    if (!session?.store?.canUndo) return
     setErrMsg('')
-    if (session.store.canUndo) {
-      session.store.undo()
-      setOverflowWarn(0)
-      setStatusMsg('Undid last replacement.')
-      setDocRev((r) => r + 1)
-      return
+    session.store.undo()
+    setOverflowWarn(0)
+    setStatusMsg('Undid last replacement.')
+    setDocRev((r) => r + 1)
+  }, [session])
+
+  const handleRedo = useCallback(() => {
+    if (!session?.store?.canRedo) return
+    setErrMsg('')
+    session.store.redo()
+    setOverflowWarn(0)
+    setStatusMsg('Redid replacement.')
+    setDocRev((r) => r + 1)
+  }, [session])
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return
+      const tag = (e.target?.tagName || '').toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return
+      const k = e.key.toLowerCase()
+      if (k === 'z') { e.preventDefault(); e.shiftKey ? handleRedo() : handleUndo() }
+      else if (k === 'y') { e.preventDefault(); handleRedo() }
     }
-    if (redactUndoStack.length > 0) {
-      const prevBytes = redactUndoStack[redactUndoStack.length - 1]
-      setRedactUndoStack((s) => s.slice(0, -1))
-      await loadBytes(prevBytes, fileName)
-      setStatusMsg('Undid last redaction.')
-    }
-  }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [handleUndo, handleRedo])
 
   const handleRunOcr = async () => {
     if (!rawBytes) return
@@ -279,7 +294,6 @@ export default function FindReplaceToolPage({
         const exported = await session.exportPdf()
         baseBytes = exported.bytes
       }
-      setRedactUndoStack((s) => [...s, rawBytes])
       const { bytes } = await redactMatchesInPdf(baseBytes, targetMatches, fillColor, (msg) => setBusyMsg(msg))
       await loadBytes(bytes, fileName)
       setStatusMsg(`Permanently redacted ${targetMatches.length} match${targetMatches.length === 1 ? '' : 'es'}.`)
@@ -313,7 +327,8 @@ export default function FindReplaceToolPage({
     [matches, activePage]
   )
   const pageBox = doc?.pages?.[activePage] || { width: 612, height: 792 }
-  const canUndo = Boolean(session?.store?.canUndo) || redactUndoStack.length > 0
+  const canUndo = Boolean(session?.store?.canUndo)
+  const canRedo = Boolean(session?.store?.canRedo)
 
   return (
     <div className="tp-page-root" style={{ height: '100vh', background: 'var(--bg)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -449,17 +464,14 @@ export default function FindReplaceToolPage({
                 </select>
               </div>
 
-              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px', fontSize: '11px', color: 'var(--text)', cursor: 'pointer' }}
-                title="Samples the background color behind locked text and covers it before drawing the replacement">
-                <input type="checkbox" checked={coverLocked} onChange={(e) => setCoverLocked(e.target.checked)} />
-                <span>Cover &amp; replace locked text (match bg)</span>
-              </label>
-
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', marginTop: '4px' }}>
                 <ActionBtn onClick={handleReplaceOne} disabled={!activeMatch} primary label="Replace" />
                 <ActionBtn onClick={handleReplaceAll} disabled={!checkedMatches.length} label={`Replace All (${checkedMatches.length})`} />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
                 <ActionBtn onClick={handleSkip} disabled={!activeMatch} icon={<SkipForward size={12} />} label="Skip" />
                 <ActionBtn onClick={handleUndo} disabled={!canUndo} icon={<Undo2 size={12} />} label="Undo" />
+                <ActionBtn onClick={handleRedo} disabled={!canRedo} icon={<Redo2 size={12} />} label="Redo" />
               </div>
             </div>
 
@@ -472,6 +484,7 @@ export default function FindReplaceToolPage({
                     <button
                       key={opt.value}
                       onClick={() => setFillColor(opt.value)}
+                      aria-label={opt.label}
                       title={opt.label}
                       style={{
                         width: '20px', height: '20px', borderRadius: '5px', background: opt.swatch, cursor: 'pointer',
