@@ -5,7 +5,7 @@ import { addToHistory } from '../../utils/credits'
 import { friendlyError } from '../session.js'
 import { ago } from '../ui-util.js'
 
-const Modal = ({ title, onClose, children, busy }) => (
+export const Modal = ({ title, onClose, children, busy }) => (
   <div className="pe-modal-bg" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
     <div className="pe-modal" role="dialog" aria-modal="true" aria-label={title}>
       <div style={{ display: 'flex', justifyContent: 'space-between' }}><h3>{title}</h3>{!busy && <button className="icon-btn" onClick={onClose} aria-label="Close"><X size={15} /></button>}</div>

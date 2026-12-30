@@ -44,6 +44,7 @@
 .pe-ov.paint { cursor:copy; }
 .pe-page.tool-add, .pe-page.tool-redact, .pe-page.tool-table { cursor:crosshair; }
 .pe-page.tool-add .pe-ov.table, .pe-page.tool-add .pe-ov.pdfimg, .pe-page.tool-add .pe-ov.img, .pe-page.tool-add .pe-ov.redact { pointer-events:none; }
+.pe-page.tool-redact .pe-ov:not(.redact), .pe-page.tool-find .pe-ov { pointer-events:none; }
 .pe-ov.redact { cursor:pointer; z-index:3; }
 .pe-ov.redact.sel { cursor:move; border:2px solid var(--red); background:rgba(239, 68, 68, 0.14); }
 .pe-ov.img, .pe-ov.pdfimg { cursor:pointer; z-index:1; border:1px solid transparent; border-radius:3px; transition:box-shadow .12s, border-color .12s; }

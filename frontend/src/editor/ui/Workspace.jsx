@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore, useC
 import { AlertTriangle, Loader2 } from 'lucide-react'
 import { TopBar, FormatBar } from './Toolbar.jsx'
 import Inspector from './Inspector.jsx'
-import { ExportDialog, FindDialog, VersionsDialog } from './Dialogs.jsx'
+import { ExportDialog, FindDialog, VersionsDialog, Modal } from './Dialogs.jsx'
 import { rectToCss, cssToPdf } from '../core/geometry.ts'
 import { flowedGrid } from '../core/table.ts'
 import { wrapText } from '../core/layout.ts'
@@ -461,7 +461,7 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
     return t.page === index ? [{ t, rect: t.rect }] : []
   })
   return (
-    <div ref={wrap} className={`pe-page${pp.src === null ? ' added' : ''}${tool === 'add' ? ' tool-add' : ''}${tool === 'redact' ? ' tool-redact' : ''}${tool === 'table' ? ' tool-table' : ''}`} data-page={index} data-testid={`page-${index}`}
+    <div ref={wrap} className={`pe-page${pp.src === null ? ' added' : ''}${tool === 'add' ? ' tool-add' : ''}${tool === 'redact' ? ' tool-redact' : ''}${tool === 'table' ? ' tool-table' : ''}${tool === 'find' ? ' tool-find' : ''}`} data-page={index} data-testid={`page-${index}`}
       style={{ width: pp.w * zoom, height: pp.h * zoom }} onPointerDown={onPageDown} onClick={onPageClick}>
       <canvas ref={canvas} aria-label={`Page ${index + 1}`} />
       {visible && doc.flow?.enabled && (lanes || []).map((l, i) => (
@@ -485,7 +485,7 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
             title={lockReason || undefined}
             onClick={(e) => {
               e.stopPropagation()
-              if (tool === 'redact' || tool === 'image' || tool === 'table') return
+              if (tool === 'redact' || tool === 'image' || tool === 'table' || tool === 'find') return
               if (store.painter) {
                 if (lockReason) notify(lockReason)
                 else store.paintOn({ kind: o.kind, id: o.id })
@@ -497,8 +497,8 @@ function PageView({ session, store, doc, index, zoom, boxOf, overlays, issues, l
                 }
               }
             }}
-            onDoubleClick={(e) => { e.stopPropagation(); if (!store.painter && tool !== 'redact' && tool !== 'image' && tool !== 'table') open() }}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); store.select({ kind: o.kind, id: o.id }); open() } else if (e.key === ' ') { e.preventDefault(); store.select({ kind: o.kind, id: o.id }) } }} />
+            onDoubleClick={(e) => { e.stopPropagation(); if (!store.painter && tool !== 'redact' && tool !== 'image' && tool !== 'table' && tool !== 'find') open() }}
+            onKeyDown={(e) => { if (tool === 'redact' || tool === 'image' || tool === 'table' || tool === 'find') return; if (e.key === 'Enter') { e.preventDefault(); store.select({ kind: o.kind, id: o.id }); open() } else if (e.key === ' ') { e.preventDefault(); store.select({ kind: o.kind, id: o.id }) } }} />
         )
       })}
       {visible && pageTables.map(({ t, rect }) => {
@@ -680,10 +680,18 @@ export default function Workspace({ session, projectId, onClose, onRunOcr }) {
   const [cur, setCur] = useState(0)
   const [dialog, setDialog] = useState(null)
   const [side, setSide] = useState(false)
-  const selectTool = useCallback((next) => {
+  const activateTool = useCallback((next) => {
     setTool(next)
-    if (next === 'redact' || next === 'image' || next === 'table') { setEditing(null); setSide(true) }
-  }, [])
+    if (next === 'redact' || next === 'image' || next === 'table' || next === 'find') {
+      setEditing(null)
+      if (next === 'find' || (next === 'redact' && store.selection?.kind !== 'redact')) store.select(null)
+      setSide(true)
+    }
+  }, [store])
+  const selectTool = useCallback((next) => {
+    if (next === 'redact') { setEditing(null); setDialog('redact-warn'); return }
+    activateTool(next)
+  }, [activateTool])
   const selectTarget = useCallback((t) => {
     store.select(t)
     if (t && ['redact', 'image', 'pdfimg', 'table'].includes(t.kind)) { setEditing(null); setSide(true) }
@@ -880,6 +888,15 @@ export default function Workspace({ session, projectId, onClose, onRunOcr }) {
       {dialog === 'export' && <ExportDialog session={session} projectId={projectId} issues={issues} onClose={() => setDialog(null)} onSelect={(t, page) => { setDialog(null); store.select(t); if (page != null) goto(page) }} />}
       {dialog === 'find' && <FindDialog store={store} onClose={() => setDialog(null)} notify={notify} />}
       {dialog === 'versions' && <VersionsDialog store={store} projectId={projectId} onClose={() => setDialog(null)} notify={notify} />}
+      {dialog === 'redact-warn' && (
+        <Modal title="Redact after finishing edits" onClose={() => setDialog(null)}>
+          <p className="pe-muted">Please do the redact at the end of all the edits. Editing text or moving elements afterwards can shift content around redaction boxes.</p>
+          <div className="pe-actions">
+            <button type="button" className="btn btn-primary" onClick={() => { setDialog(null); activateTool('redact') }}>Confirm &amp; Redact</button>
+            <button type="button" className="btn btn-ghost" onClick={() => setDialog(null)}>Cancel</button>
+          </div>
+        </Modal>
+      )}
     </div>
   )
 }
