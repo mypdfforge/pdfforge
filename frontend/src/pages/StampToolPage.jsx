@@ -5,6 +5,8 @@ import TopBar from '../components/TopBar'
 import DropZone from '../components/DropZone'
 import { clientStamp } from '../utils/editClient'
 import { downloadBlob } from '../utils/api'
+import { runSimpleBatch } from '../utils/batchClient'
+import { SimpleFileList, DOC_COLORS } from '../components/BatchWorkspace'
 import { getThumbnailsProgressive, getFullResPage } from '../utils/thumbCache'
 
 const STAMP_LABELS = ['APPROVED','DRAFT','CONFIDENTIAL','REJECTED','FINAL','COPY','VOID','REVIEWED']
@@ -46,8 +48,11 @@ function drawStamp(imgSrc, stampText, stampColor, position, fontSize, customImag
   })
 }
 
+let stSeq = 0
+
 export default function StampToolPage({ onBack, initialFiles, dark, onToggleTheme, onGoHome, showCategories, activeCategory, onCategoryChange, search, onSearch }) {
-  const [file,        setFile]         = useState(null)
+  const [files,       setFiles]        = useState([])
+  const [activeId,    setActiveId]     = useState(null)
   const [pages,       setPages]        = useState([])
   const [activePage,  setActivePage]   = useState(1)
   const [loading,     setLoading]      = useState(false)
@@ -55,7 +60,9 @@ export default function StampToolPage({ onBack, initialFiles, dark, onToggleThem
   const [color,       setColor]        = useState(STAMP_COLORS.APPROVED)
   const [customText,  setCustomText]   = useState('')
   const [customImage, setCustomImage]  = useState(null)
-  const [pagesRange,  setPagesRange]   = useState('1')
+  const [rangePreset, setRangePreset] = useState('all')
+  const [customRange, setCustomRange] = useState('')
+  const pagesRange = rangePreset === 'custom' ? (customRange.trim() || 'all') : rangePreset
   const [position,    setPosition]     = useState('top-right')
   const [fontSize,    setFontSize]     = useState(18)
   const [previewCache,setPreviewCache] = useState({})
@@ -70,12 +77,17 @@ export default function StampToolPage({ onBack, initialFiles, dark, onToggleThem
   const stampColor = color || STAMP_COLORS[label] || '#555555'
   const stampText  = customText.trim()||label
 
+  const activeItem = files.find(x => x.id === activeId) || files[0] || null
+  const file = activeItem?.file || null
+
   const onDrop=useCallback(accepted=>{
-    const f=accepted[0]; setFile(f); setPages([]); setPreviewCache({}); setErrMsg(''); setLoading(true)
-    let first=true
-    getThumbnailsProgressive(f,(t)=>{if(first){setLoading(false);first=false}if(t.img)setPages(p=>[...p,t])},5)
+    if (!accepted?.length) return
+    const items = accepted.map(f => { const id = `st${++stSeq}`; return { id, file: f, color: DOC_COLORS[(stSeq - 1) % DOC_COLORS.length] } })
+    setFiles(prev => [...prev, ...items])
+    setActiveId(prev => prev || items[0].id)
+    setErrMsg('')
   },[])
-  const {getRootProps,getInputProps,isDragActive}=useDropzone({onDrop,accept:{'application/pdf':['.pdf']},maxFiles:1})
+  const {getRootProps,getInputProps,isDragActive}=useDropzone({onDrop,accept:{'application/pdf':['.pdf']}})
   const seededRef = useRef(false)
   useEffect(() => {
     if (!seededRef.current && initialFiles?.length) {
@@ -83,6 +95,31 @@ export default function StampToolPage({ onBack, initialFiles, dark, onToggleThem
       onDrop(initialFiles)
     }
   }, [initialFiles, onDrop])
+
+  const selectFile = (id) => {
+    if (id === activeItem?.id) { setActivePage(1); return }
+    setActiveId(id); setActivePage(1); setPages([]); setPreviewCache({}); setHiResImg(null)
+  }
+  const removeFile = (id) => {
+    setFiles(prev => {
+      const next = prev.filter(x => x.id !== id)
+      if (id === activeItem?.id) { setActiveId(next[0]?.id ?? null); setActivePage(1); setPages([]); setPreviewCache({}); setHiResImg(null) }
+      return next
+    })
+  }
+
+  useEffect(() => {
+    if (!file) { setPages([]); setLoading(false); return }
+    let off = false
+    setPages([]); setPreviewCache({}); setLoading(true)
+    let first = true
+    getThumbnailsProgressive(file, (t) => {
+      if (off) return
+      if (first) { setLoading(false); first = false }
+      if (t.img) setPages(p => [...p, t])
+    }, 5).catch(() => { if (!off) setLoading(false) })
+    return () => { off = true }
+  }, [file])
 
   const onImgDrop=useCallback(accepted=>{const r=new FileReader();r.onload=e=>{setCustomImage(e.target.result);setLabel('')};r.readAsDataURL(accepted[0])},[])
   const {getRootProps:getImgProps,getInputProps:getImgInput}=useDropzone({onDrop:onImgDrop,accept:{'image/*':[]},maxFiles:1})
@@ -111,10 +148,15 @@ export default function StampToolPage({ onBack, initialFiles, dark, onToggleThem
   },[activeThumb,hiResImg,label,color,customText,customImage,position,fontSize,pagesRange])
 
   const apply=async()=>{
-    if (!file) return; setStatus('loading'); setErrMsg(''); setPct(0)
+    if (!files.length) return; setStatus('loading'); setErrMsg(''); setPct(0)
     try {
-      const{data}=await clientStamp(file,{text:stampText,color:stampColor,position,fontSize,pagesRange,imageDataUrl:customImage},p => setPct(Math.round(p.done / p.total * 100)))
-      downloadBlob(data,'stamped.pdf'); setStatus('done'); setTimeout(()=>setStatus('idle'),3000)
+      const rawFiles = files.map(x => x.file)
+      const isBatch = rawFiles.length > 1
+      const opts = {text:stampText,color:stampColor,position,fontSize,pagesRange,imageDataUrl:customImage}
+      const res = await runSimpleBatch(rawFiles, (f, p) => clientStamp(f, opts, p), 'stamped', p => setPct(Math.round((p.done / Math.max(1, p.total)) * 100)))
+      downloadBlob(res.data, isBatch ? 'stamped_files.zip' : 'stamped.pdf')
+      if (res.errors?.length) setErrMsg(`${res.errors.length} file(s) failed: ${res.errors.join('; ')}`)
+      setStatus('done'); setTimeout(()=>setStatus('idle'),3000)
     }catch(e){setErrMsg(e.message||'Stamp failed');setStatus('idle')}
   }
 
@@ -134,19 +176,30 @@ export default function StampToolPage({ onBack, initialFiles, dark, onToggleThem
           getRootProps={getRootProps}
           getInputProps={getInputProps}
           isDragActive={isDragActive}
+          subtitle="or click to browse — multiple PDFs supported"
           icon={<span style={{ fontSize:'20px' }}>◆</span>}
         />
       ) : (
         <div className="tp-split-wrap" style={{ display:'flex', flex:1, overflow:'hidden', minHeight:0 }}>
 
           {/* ━━ Panel 1: Settings (312px, 8px grid) ━━ */}
-          <div className="tp-controls-panel" style={{ width:'312px', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'16px', display:'flex', flexDirection:'column', gap:'16px', background:'var(--bg2)' }}>
-            <div style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', display:'flex', alignItems:'center', justifyContent:'space-between', gap:'8px' }}>
-              <span style={{ display:'flex', alignItems:'center', gap:'8px', fontSize:'12px', fontWeight:500, color:ink, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
-                <FileText size={14} color="var(--brand)" style={{ flexShrink:0 }} />
-                <span style={{ overflow:'hidden', textOverflow:'ellipsis' }}>{file.name}</span>
-              </span>
-              <button onClick={()=>{setFile(null);setPages([])}} style={{ background:'none', border:'none', color:ink, cursor:'pointer', padding:'4px', borderRadius:'6px', display:'flex', alignItems:'center' }} aria-label="Remove file"><X size={14}/></button>
+          <div className="tp-controls-panel" style={{ width:'clamp(312px, 28vw, 400px)', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'16px', display:'flex', flexDirection:'column', gap:'16px', background:'var(--bg2)' }}>
+            <SimpleFileList files={files} activeId={activeItem?.id} onSelect={selectFile} onRemove={removeFile}
+              getRootProps={getRootProps} getInputProps={getInputProps} isDragActive={isDragActive} ink={ink} />
+
+            {/* Apply to pages */}
+            <div style={{ borderTop:'1px solid var(--border)', borderBottom:'1px solid var(--border)', padding:'16px 0', display:'flex', flexDirection:'column', gap:'8px' }}>
+              <p style={{ fontSize:'12px', fontWeight:700, letterSpacing:'.04em', color:ink, margin:0 }}>Apply to Pages</p>
+              <div style={{ display:'flex', gap:'8px', flexWrap:'wrap' }}>
+                {[['all','All'],['1','First'],['last','Last'],['odd','Odd'],['even','Even']].map(([v,l])=>{
+                  const active = rangePreset === v
+                  return (
+                    <button key={v} aria-pressed={active} onClick={()=>{setRangePreset(v);setCustomRange('')}} style={{ flex:1, height:'30px', fontSize:'11px', fontWeight:active?700:600, borderRadius:'6px', border:`1px solid ${active?'var(--accent)':'var(--border)'}`, background:active?'var(--accent)':'var(--bg4)', color:active?'var(--ink-on-accent)':ink, cursor:'pointer' }}>{l}</button>
+                  )
+                })}
+              </div>
+              <input value={customRange} onChange={e=>{setCustomRange(e.target.value);setRangePreset(e.target.value.trim()?'custom':'all')}} placeholder="e.g. 1-3, 5"
+                style={{ background:'var(--bg4)', color:ink, border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', fontSize:'12px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
             </div>
 
             {/* Stamp gallery */}
@@ -219,22 +272,10 @@ export default function StampToolPage({ onBack, initialFiles, dark, onToggleThem
               <p style={{ fontSize:'11px', color:ink, margin:0 }}>Selected: <span style={{ color:'var(--brand)', fontWeight:600 }}>{position.replace('-',' ')}</span></p>
             </div>
 
-            {/* Apply to pages */}
-            <div style={{ borderTop:'1px solid var(--border)', paddingTop:'16px', display:'flex', flexDirection:'column', gap:'8px' }}>
-              <p style={{ fontSize:'12px', fontWeight:700, letterSpacing:'.04em', color:ink, margin:0 }}>Apply to Pages</p>
-              <div style={{ display:'flex', gap:'8px', flexWrap:'wrap' }}>
-                {[['all','All'],['1','First'],['last','Last'],['odd','Odd'],['even','Even']].map(([v,l])=>(
-                  <button key={v} onClick={()=>setPagesRange(v)} style={{ flex:1, height:'30px', fontSize:'11px', fontWeight:600, borderRadius:'6px', border:`1px solid ${pagesRange===v?'var(--brand)':'var(--border)'}`, background:pagesRange===v?'rgba(249,115,22,0.18)':'var(--bg4)', color:ink, cursor:'pointer' }}>{l}</button>
-                ))}
-              </div>
-              <input value={pagesRange} onChange={e=>setPagesRange(e.target.value)} placeholder="e.g. 1, 3-5"
-                style={{ background:'var(--bg4)', color:ink, border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', fontSize:'12px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
-            </div>
-
             {errMsg && <div style={{ display:'flex', gap:'8px', background:'rgba(229,83,75,0.1)', border:'1px solid rgba(229,83,75,0.3)', borderRadius:'6px', padding:'8px 12px', fontSize:'11px', color:'var(--red)' }}><AlertCircle size={12} style={{ flexShrink:0, marginTop:'1px' }}/> {errMsg}</div>}
             <button onClick={apply} disabled={!file||status==='loading'}
               style={{ width:'100%', height:'42px', flexShrink:0, marginTop:'auto', display:'flex', alignItems:'center', justifyContent:'center', gap:'8px', borderRadius:'6px', border:'none', background:status==='done'?'var(--green)':status==='loading'?'var(--bg3)':'var(--brand)', color:'var(--ink-on-accent)', fontWeight:700, fontSize:'13px', cursor:'pointer', transition:'background 0.2s, opacity 0.2s', opacity:!file?0.5:1, whiteSpace:'nowrap' }}>
-              {status==='loading'?<><Loader2 size={14} className="spin"/> Processing {pct}%</>:status==='done'?<><CheckCircle size={14}/> Downloaded!</>:<><Download size={14}/> Download Stamped PDF</>}
+              {status==='loading'?<><Loader2 size={14} className="spin"/> Processing {pct}%</>:status==='done'?<><CheckCircle size={14}/> Downloaded!</>:<><Download size={14}/> {files.length>1?`Download ${files.length} PDFs (.zip)`:'Download Stamped PDF'}</>}
             </button>
           </div>
 

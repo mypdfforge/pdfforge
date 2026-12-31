@@ -9,7 +9,7 @@
 import { mergePages, dropDoc } from './mergeClient'
 import { clientCropVisual } from './editClient'
 import { rangeName } from './pageSpec'
-import { uniqueName } from './zipClient'
+import { makeZip, uniqueName } from './zipClient'
 
 export const SUFFIX = { delete: 'cleaned', duplicate: 'updated', extract: 'extracted', split: 'split', crop: 'cropped', rotate: 'rotated' }
 
@@ -197,6 +197,45 @@ export async function runCropBatch({ files, crops, mode = 'files', onProgress, s
   }
   onProgress?.({ done: 1, total: 1 })
   return { outputs, skipped }
+}
+
+/**
+ * Simple sequential batch runner for single-input tools (compress, repair, scrub, protect, unlock, watermark, pagenums, stamp).
+ * 1 file -> calls fn directly (exact single-file behavior).
+ * 2+ files -> runs one at a time, catches per-file errors, zips successes as <stem>_<suffix>.pdf.
+ * Returns { data: Blob, errors: string[] }. Throws only if every file fails.
+ */
+export async function runSimpleBatch(files, fn, suffix, onProgress, opts = {}) {
+  if (!files?.length) throw new Error('No files provided.')
+  const check = () => { if (opts?.shouldCancel?.()) throw cancelled() }
+  if (files.length === 1) {
+    check()
+    const res = await fn(files[0], onProgress, 0)
+    return { data: res?.data ?? res, errors: [] }
+  }
+  const entries = [], errors = [], used = new Set()
+  for (let i = 0; i < files.length; i++) {
+    check()
+    const f = files[i]
+    onProgress?.({ done: i, total: files.length, label: `${i + 1}/${files.length}: ${f.name}` })
+    try {
+      const subP = (p) => {
+        const frac = p && typeof p === 'object' && p.total ? (p.done ?? p.current ?? 0) / p.total : 0
+        onProgress?.({ done: i + Math.min(1, Math.max(0, frac)), total: files.length, label: `${i + 1}/${files.length}: ${f.name}` })
+      }
+      const res = await fn(f, subP, i)
+      const blob = res?.data ?? res
+      entries.push({ name: uniqueName(`${baseName(f.name)}_${suffix}.pdf`, used), blob })
+    } catch (e) {
+      if (e?.message === 'cancelled') throw e
+      errors.push(`${f.name}: ${e?.message || String(e)}`)
+    }
+    await tick()
+  }
+  check()
+  if (!entries.length) throw new Error(`All ${files.length} files failed.\n${errors.join('\n')}`)
+  const zipBlob = await makeZip(entries, (p) => onProgress?.({ done: p.done, total: p.total, label: p.label || 'Packing .zip…' }))
+  return { data: zipBlob, errors }
 }
 
 /** Share one blob with the OS share sheet (iOS/Android "Save to Files"). Returns false if unsupported. */

@@ -7,7 +7,7 @@ import {
   ZoomIn, ZoomOut, FileCode, ArrowRight, ArrowLeft, X,
   FileText
 } from 'lucide-react'
-import { htmlToPdf } from '../utils/convertClient'
+import { htmlToPdf, batchHtmlToPdf } from '../utils/convertClient'
 import { downloadBlob } from '../utils/api'
 
 const VIEWPORTS = [
@@ -106,12 +106,12 @@ function Section({ title, children }) {
   )
 }
 
-export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
+export default function HtmlToPdfPage({ tool, onBack, initialFiles, pendingFiles }) {
   // Navigation view: 'initial' | 'studio'
   const [viewMode, setViewMode] = useState('initial')
 
   // File upload state (Path A)
-  const [uploadedFile, setUploadedFile] = useState(null)
+  const [uploadedFiles, setUploadedFiles] = useState([])
   const [fileConverting, setFileConverting] = useState(false)
   const [fileProgress, setFileProgress] = useState(0)
   const [fileDownloadResult, setFileDownloadResult] = useState(null)
@@ -156,55 +156,64 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
     return () => ro.disconnect()
   }, [viewMode])
 
-  // Handle incoming pending files from Home
+  // Handle incoming files from Home
   useEffect(() => {
-    if (pendingFiles && pendingFiles.length > 0) {
-      const f = pendingFiles[0]
-      if (f.name.match(/\.html?$/i) || f.type.includes('html')) {
-        setUploadedFile(f)
+    const incoming = initialFiles || pendingFiles
+    if (incoming?.length) {
+      const htmls = incoming.filter(f => f.name.match(/\.html?$/i) || f.type.includes('html'))
+      if (htmls.length) {
+        setUploadedFiles(htmls)
         setViewMode('initial')
       }
     }
-  }, [pendingFiles])
+  }, [initialFiles, pendingFiles])
 
   // Dropzone for File Upload (Path A)
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     accept: { 'text/html': ['.html', '.htm'] },
-    multiple: false,
+    multiple: true,
     noClick: false,
     onDrop: (accepted) => {
       if (accepted.length > 0) {
-        setUploadedFile(accepted[0])
+        setUploadedFiles(prev => [...prev, ...accepted])
         setFileError('')
         setFileDownloadResult(null)
       }
     }
   })
 
-  // Convert uploaded local HTML file directly
+  // Convert uploaded local HTML file(s)
   const handleConvertFile = async () => {
-    if (!uploadedFile) return
+    if (!uploadedFiles.length) return
     setFileConverting(true)
     setFileError('')
     setFileProgress(5)
 
     try {
-      const outName = uploadedFile.name.replace(/\.html?$/i, '') + '.pdf'
-      const res = await htmlToPdf(uploadedFile, (p) => {
-        if (p && p.total) {
-          setFileProgress(Math.round((p.done / p.total) * 100))
-        }
-      })
+      const isBatch = uploadedFiles.length > 1
+      const outName = isBatch ? 'html_to_pdf.zip' : uploadedFiles[0].name.replace(/\.html?$/i, '') + '.pdf'
+      const onP = (p) => {
+        if (p && p.total) setFileProgress(Math.round(((p.done ?? p.current ?? 0) / p.total) * 100))
+      }
+      const res = isBatch ? await batchHtmlToPdf(uploadedFiles, onP) : await htmlToPdf(uploadedFiles[0], onP)
 
       if (res && res.data) {
         downloadBlob(res.data, outName)
-        setFileDownloadResult({ blob: res.data, name: outName, originalSize: uploadedFile.size })
+        const errs = res.errors || []
+        if (errs.length) setFileError(`${errs.length} file(s) failed: ${errs.join('; ')}`)
+        setFileDownloadResult({
+          blob: res.data,
+          name: outName,
+          originalSize: uploadedFiles.reduce((s, f) => s + f.size, 0),
+          fileCount: uploadedFiles.length,
+          errorCount: errs.length,
+        })
       } else {
         throw new Error('Conversion generated no output data.')
       }
     } catch (err) {
       console.error(err)
-      setFileError(err.message || 'Failed to convert HTML file.')
+      setFileError(err.message || 'Failed to convert HTML file(s).')
     } finally {
       setFileConverting(false)
       setFileProgress(0)
@@ -328,11 +337,18 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
               <CheckCircle size={28} color="var(--green)" />
             </div>
             <h2 style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text)', marginBottom: '8px' }}>
-              Done! File downloaded.
+              {fileDownloadResult.fileCount > 1
+                ? `Done! ${fileDownloadResult.fileCount - (fileDownloadResult.errorCount || 0)} of ${fileDownloadResult.fileCount} files converted.`
+                : 'Done! File downloaded.'}
             </h2>
-            <p style={{ fontSize: '13px', color: 'var(--text3)', marginBottom: '24px' }}>
+            <p style={{ fontSize: '13px', color: 'var(--text3)', marginBottom: fileDownloadResult.errorCount ? '12px' : '24px' }}>
               {fileDownloadResult.name} ({fmt(fileDownloadResult.blob.size)})
             </p>
+            {fileDownloadResult.errorCount > 0 && (
+              <div style={{ background: 'var(--tint-red)', border: '1px solid var(--tint-red-border)', borderRadius: '8px', padding: '8px 12px', fontSize: '12px', color: 'var(--red)', marginBottom: '20px', textAlign: 'left' }}>
+                {fileError}
+              </div>
+            )}
             <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
               <button
                 onClick={() => downloadBlob(fileDownloadResult.blob, fileDownloadResult.name)}
@@ -343,7 +359,7 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
               <button
                 onClick={() => {
                   setFileDownloadResult(null)
-                  setUploadedFile(null)
+                  setUploadedFiles([])
                   setFileError('')
                 }}
                 style={{ fontSize: '13px', color: 'var(--text3)', background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: '9px', padding: '10px 20px', cursor: 'pointer' }}
@@ -863,43 +879,40 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
             <Upload size={22} color="var(--accent)" style={{ display: 'block', margin: '0 auto 8px' }} />
             {isDragActive ? (
               <p style={{ color: 'var(--accent)', fontWeight: 600, fontSize: '13px', margin: 0 }}>
-                Drop the HTML file here!
+                Drop the HTML file(s) here!
               </p>
             ) : (
               <>
                 <p style={{ color: 'var(--text)', fontWeight: 600, fontSize: '13px', margin: '0 0 4px' }}>
-                  Drop an HTML file or <span style={{ color: 'var(--accent2)' }}>browse</span>
+                  Drop HTML files or <span style={{ color: 'var(--accent2)' }}>browse</span>
                 </p>
                 <p style={{ color: 'var(--text3)', fontSize: '11px', margin: 0 }}>
-                  Supports .html and .htm files &bull; 100% on-device
+                  Supports .html and .htm files &bull; Multiple files supported &bull; 100% on-device
                 </p>
               </>
             )}
           </div>
 
-          {/* Uploaded File Selected State */}
-          {uploadedFile && (
-            <div style={{
-              background: 'var(--bg3)',
-              border: '1px solid var(--border)',
-              borderRadius: '8px',
-              padding: '8px 12px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}>
-              <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                <FileText size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{uploadedFile.name}</span>
-                <span style={{ fontSize: '11px', color: 'var(--text3)', flexShrink: 0 }}>({(uploadedFile.size / 1024).toFixed(0)} KB)</span>
-              </span>
-              <button
-                onClick={() => setUploadedFile(null)}
-                style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', padding: '2px', display: 'flex' }}
-                title="Remove file"
-              >
-                <X size={14} />
-              </button>
+          {/* Uploaded Files List */}
+          {uploadedFiles.length > 0 && (
+            <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: '8px', padding: '4px 12px', maxHeight: '220px', overflowY: 'auto' }}>
+              {uploadedFiles.map((f, i) => (
+                <div key={`${f.name}-${f.size}-${i}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: i < uploadedFiles.length - 1 ? '1px solid var(--border)' : 'none' }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+                    <FileText size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
+                    <span style={{ fontSize: '11px', color: 'var(--text3)', flexShrink: 0 }}>({(f.size / 1024).toFixed(0)} KB)</span>
+                  </span>
+                  <button
+                    onClick={() => setUploadedFiles(prev => prev.filter((_, j) => j !== i))}
+                    style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', padding: '2px', display: 'flex', flexShrink: 0 }}
+                    aria-label={`Remove ${f.name}`}
+                    title="Remove file"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              ))}
             </div>
           )}
 
@@ -919,8 +932,8 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
             </div>
           )}
 
-          {/* Convert File Button */}
-          {uploadedFile && (
+          {/* Convert File(s) Button */}
+          {uploadedFiles.length > 0 && (
             <button
               onClick={handleConvertFile}
               disabled={fileConverting}
@@ -949,7 +962,7 @@ export default function HtmlToPdfPage({ tool, onBack, pendingFiles }) {
               ) : (
                 <>
                   <Download size={16} />
-                  Convert to PDF
+                  {uploadedFiles.length > 1 ? `Convert ${uploadedFiles.length} Files (.zip)` : 'Convert to PDF'}
                 </>
               )}
             </button>

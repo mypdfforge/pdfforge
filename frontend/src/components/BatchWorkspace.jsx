@@ -23,6 +23,41 @@ import { isCoarse, shareBlob } from '../utils/batchClient'
 export const DOC_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#f97316', '#84cc16']
 export const formatBytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`
 
+/** Compact Merge-style PDF list for 3-panel editors (Watermark / Page Numbers / Stamp). Inline styles so it works outside BatchLayout. */
+export function SimpleFileList({ files, activeId, onSelect, onRemove, getRootProps, getInputProps, isDragActive, ink = 'var(--text)' }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      <div {...getRootProps()} style={{ border: `2px dashed ${isDragActive ? 'var(--brand)' : 'var(--border)'}`, background: 'var(--bg3)', borderRadius: '8px', padding: '9px 10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 600, color: 'var(--brand)' }}>
+        <input {...getInputProps()} />
+        <Upload size={13} color="var(--brand)" /> <span>+ Add more PDFs</span>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '190px', overflowY: 'auto' }}>
+        {files.map((item, i) => {
+          const isActive = item.id === activeId
+          return (
+            <div key={item.id} role="button" tabIndex={0} aria-current={isActive ? 'true' : undefined}
+              onClick={() => onSelect(item.id)}
+              onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onSelect(item.id))}
+              style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 10px', borderRadius: '8px', cursor: 'pointer', background: isActive ? 'var(--bg3)' : 'var(--bg4)', border: `1.5px solid ${isActive ? item.color : 'var(--border)'}`, borderLeft: `4px solid ${item.color}`, flexShrink: 0 }}>
+              <FileText size={14} color={item.color} style={{ flexShrink: 0 }} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div title={item.file.name} style={{ fontSize: '12px', fontWeight: 600, color: ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  Doc {i + 1}: {item.file.name}
+                </div>
+                <div style={{ fontSize: '10px', color: 'var(--text3)' }}>{formatBytes(item.file.size)}</div>
+              </div>
+              <button type="button" onClick={e => { e.stopPropagation(); onRemove(item.id) }} aria-label={`Remove ${item.file.name}`}
+                style={{ background: 'none', border: 'none', color: ink, cursor: 'pointer', padding: '3px', borderRadius: '5px', display: 'flex', flexShrink: 0 }}>
+                <X size={13} />
+              </button>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 const W = 140, H = 180, CARD_W = 160, ROW_H = 252, HEAD_H = 44, SECTION_GAP = 12
 const WARN_BYTES = 300 * 1048576
 let seq = 0
@@ -198,9 +233,9 @@ export default function BatchLayout({ title, subtitle, topProps, batch, sideTop,
                 {files.length} document{files.length !== 1 ? 's' : ''} · Options &amp; ranges
               </span>
             </div>
-            <button type="button" className="btn btn-ghost" style={{ height: 28, fontSize: 11, padding: '0 8px', flexShrink: 0 }}>
+            <span className="btn btn-ghost" style={{ height: 28, fontSize: 11, padding: '0 8px', flexShrink: 0, display: 'inline-flex', alignItems: 'center' }}>
               {controlsOpen ? 'Done ▲' : 'Options ▼'}
-            </button>
+            </span>
           </div>
           <div className="bw-side-inner">
           <div className="bw-top">
@@ -345,11 +380,11 @@ export function BatchBar({ summary, note, buttons, run }) {
             {results.outputs.length > 1 && !results.zipBlob && (
               <div style={{ maxHeight: 180, overflowY: 'auto', textAlign: 'left', marginBottom: 14 }}>
                 {results.outputs.map(o => (
-                  <div key={o.name} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: '1px solid var(--border)' }}>
-                    <span className="bw-ellip" style={{ flex: 1, fontSize: 12, color: 'var(--text)' }}>{o.name}</span>
+                  <div key={o.name} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: '1px solid var(--border)', flexWrap: 'wrap' }}>
+                    <span style={{ flex: '1 1 160px', fontSize: 12, color: 'var(--text)', wordBreak: 'break-all' }}>{o.name}</span>
                     <span style={{ fontSize: 11, color: 'var(--text3)' }}>{formatBytes(o.blob.size)}</span>
-                    <button className="btn btn-primary" style={{ height: 30 }} onClick={() => downloadBlob(o.blob, o.name)}><Download size={13} /> Save</button>
-                    {typeof navigator !== 'undefined' && navigator.canShare && <button className="btn btn-ghost" style={{ height: 30 }} onClick={() => shareBlob(o.name, o.blob)}><Share2 size={13} /> Share</button>}
+                    <button className="btn btn-primary" style={{ height: 38 }} onClick={() => downloadBlob(o.blob, o.name)}><Download size={13} /> Save</button>
+                    {typeof navigator !== 'undefined' && navigator.canShare && <button className="btn btn-ghost" style={{ height: 38 }} onClick={() => shareBlob(o.name, o.blob)}><Share2 size={13} /> Share</button>}
                   </div>
                 ))}
               </div>
@@ -357,7 +392,7 @@ export function BatchBar({ summary, note, buttons, run }) {
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
               <button className="btn btn-primary" style={{ height: 42, padding: '0 18px' }}
                 onClick={() => results.outputs.length === 1 ? downloadBlob(results.outputs[0].blob, results.outputs[0].name) : zipResults()}>
-                <Download size={15} /> Download again
+                <Download size={15} /> {results.outputs.length > 1 && !results.zipBlob ? 'Download ZIP' : 'Download again'}
               </button>
               <button className="btn btn-ghost" style={{ height: 42, padding: '0 18px' }} onClick={closeResults}>
                 Back to pages

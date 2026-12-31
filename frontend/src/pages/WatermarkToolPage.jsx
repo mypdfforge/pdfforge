@@ -5,6 +5,8 @@ import DropZone from '../components/DropZone'
 import { Loader2, CheckCircle, AlertCircle, Type, Image as ImageIcon, Download, ChevronLeft, ChevronRight, FileText, X, ArrowUpLeft, ArrowUp, ArrowUpRight, ArrowLeft, Circle, ArrowRight, ArrowDownLeft, ArrowDown, ArrowDownRight } from 'lucide-react'
 import { clientWatermark } from '../utils/editClient'
 import { downloadBlob } from '../utils/api'
+import { runSimpleBatch } from '../utils/batchClient'
+import { SimpleFileList, DOC_COLORS } from '../components/BatchWorkspace'
 import { getThumbnailsProgressive, getFullResPage } from '../utils/thumbCache'
 
 const PRESET_TEXTS = ['CONFIDENTIAL','DRAFT','COPY','SAMPLE','VOID','APPROVED']
@@ -104,8 +106,11 @@ function renderWatermark(imgSrc, s, canvasRef) {
   })
 }
 
+let wmSeq = 0
+
 export default function WatermarkToolPage({ onBack, initialFiles, dark, onToggleTheme, onGoHome, showCategories, activeCategory, onCategoryChange, search, onSearch }) {
-  const [file,        setFile]         = useState(null)
+  const [files,       setFiles]        = useState([])
+  const [activeId,    setActiveId]     = useState(null)
   const [pages,       setPages]        = useState([])       // [{page,img,width,height}]
   const [activePage,  setActivePage]   = useState(1)
   const [loading,     setLoading]      = useState(false)
@@ -124,7 +129,9 @@ export default function WatermarkToolPage({ onBack, initialFiles, dark, onToggle
   const [opacity,     setOpacity]      = useState(0.5)
   const [rotation,    setRotation]     = useState(45)
   const [layer,       setLayer]        = useState('over')
-  const [pageRange,   setPageRange]    = useState('all')
+  const [rangePreset, setRangePreset] = useState('all')
+  const [customRange, setCustomRange] = useState('')
+  const pageRange = rangePreset === 'custom' ? (customRange.trim() || 'all') : rangePreset
   const [previewCache,setPreviewCache] = useState({})
   const [previewing,  setPreviewing]   = useState(false)
   const [hiResImg,    setHiResImg]     = useState(null)
@@ -134,12 +141,17 @@ export default function WatermarkToolPage({ onBack, initialFiles, dark, onToggle
   const cvRef  = useRef(null)
   const debRef = useRef(null)
 
-  const onDrop = useCallback(accepted=>{
-    const f=accepted[0]; setFile(f); setPages([]); setPreviewCache({}); setErrMsg(''); setLoading(true)
-    let first=true
-    getThumbnailsProgressive(f,(t)=>{if(first){setLoading(false);first=false}if(t.img)setPages(p=>[...p,t])},5)
-  },[])
-  const {getRootProps,getInputProps,isDragActive}=useDropzone({onDrop,accept:{'application/pdf':['.pdf']},maxFiles:1})
+  const activeItem = files.find(x => x.id === activeId) || files[0] || null
+  const file = activeItem?.file || null
+
+  const onDrop = useCallback(accepted => {
+    if (!accepted?.length) return
+    const items = accepted.map(f => { const id = `wm${++wmSeq}`; return { id, file: f, color: DOC_COLORS[(wmSeq - 1) % DOC_COLORS.length] } })
+    setFiles(prev => [...prev, ...items])
+    setActiveId(prev => prev || items[0].id)
+    setErrMsg('')
+  }, [])
+  const {getRootProps,getInputProps,isDragActive}=useDropzone({onDrop,accept:{'application/pdf':['.pdf']}})
   const seededRef = useRef(false)
   useEffect(() => {
     if (!seededRef.current && initialFiles?.length) {
@@ -147,6 +159,31 @@ export default function WatermarkToolPage({ onBack, initialFiles, dark, onToggle
       onDrop(initialFiles)
     }
   }, [initialFiles, onDrop])
+
+  const selectFile = (id) => {
+    if (id === activeItem?.id) { setActivePage(1); return }
+    setActiveId(id); setActivePage(1); setPages([]); setPreviewCache({}); setHiResImg(null)
+  }
+  const removeFile = (id) => {
+    setFiles(prev => {
+      const next = prev.filter(x => x.id !== id)
+      if (id === activeItem?.id) { setActiveId(next[0]?.id ?? null); setActivePage(1); setPages([]); setPreviewCache({}); setHiResImg(null) }
+      return next
+    })
+  }
+
+  useEffect(() => {
+    if (!file) { setPages([]); setLoading(false); return }
+    let off = false
+    setPages([]); setPreviewCache({}); setLoading(true)
+    let first = true
+    getThumbnailsProgressive(file, (t) => {
+      if (off) return
+      if (first) { setLoading(false); first = false }
+      if (t.img) setPages(p => [...p, t])
+    }, 5).catch(() => { if (!off) setLoading(false) })
+    return () => { off = true }
+  }, [file])
 
   const onImgDrop=useCallback(accepted=>{const f=accepted[0];setImageFile(f);const r=new FileReader();r.onload=e=>setImageDataUrl(e.target.result);r.readAsDataURL(f)},[])
   const {getRootProps:getImgProps,getInputProps:getImgInput}=useDropzone({onDrop:onImgDrop,accept:{'image/*':[]},maxFiles:1})
@@ -176,11 +213,16 @@ export default function WatermarkToolPage({ onBack, initialFiles, dark, onToggle
   },[activeThumb,hiResImg,mode,text,font,bold,italic,color,fontSize,position,tiled,opacity,rotation,imageDataUrl,pageRange])
 
   const apply=async()=>{
-    if (!file) return; if (mode==='text'&&!text.trim()) return
+    if (!files.length) return; if (mode==='text'&&!text.trim()) return
     setStatus('loading'); setErrMsg(''); setPct(0)
     try {
-      const res=await clientWatermark(file,{mode,text,font,bold,italic,color,fontSize,position,tiled,opacity,rotation,layer,pageRange},imageFile,p => setPct(Math.round(p.done / p.total * 100)))
-      downloadBlob(res.data,'watermarked.pdf'); setStatus('done'); setTimeout(()=>setStatus('idle'),3000)
+      const rawFiles = files.map(x => x.file)
+      const isBatch = rawFiles.length > 1
+      const opts = {mode,text,font,bold,italic,color,fontSize,position,tiled,opacity,rotation,layer,pageRange}
+      const res = await runSimpleBatch(rawFiles, (f, p) => clientWatermark(f, opts, imageFile, p), 'watermarked', p => setPct(Math.round((p.done / Math.max(1, p.total)) * 100)))
+      downloadBlob(res.data, isBatch ? 'watermarked_files.zip' : 'watermarked.pdf')
+      if (res.errors?.length) setErrMsg(`${res.errors.length} file(s) failed: ${res.errors.join('; ')}`)
+      setStatus('done'); setTimeout(()=>setStatus('idle'),3000)
     }catch(e){setErrMsg(e.response?.data?.detail||e.message);setStatus('idle')}
   }
 
@@ -200,6 +242,7 @@ export default function WatermarkToolPage({ onBack, initialFiles, dark, onToggle
           getRootProps={getRootProps}
           getInputProps={getInputProps}
           isDragActive={isDragActive}
+          subtitle="or click to browse — multiple PDFs supported"
           icon={<span style={{ fontSize:'20px' }}>◈</span>}
         />
       ) : (
@@ -207,14 +250,23 @@ export default function WatermarkToolPage({ onBack, initialFiles, dark, onToggle
         <div className="tp-split-wrap" style={{ display:'flex', flex:1, overflow:'hidden', minHeight:0 }}>
 
           {/* ━━ Panel 1: Settings (312px, 8px grid) ━━ */}
-          <div className="tp-controls-panel" style={{ width:'312px', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'16px', display:'flex', flexDirection:'column', gap:'16px', background:'var(--bg2)' }}>
-            <div style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', display:'flex', alignItems:'center', justifyContent:'space-between', gap:'8px' }}>
-              <span style={{ display:'flex', alignItems:'center', gap:'8px', fontSize:'12px', fontWeight:500, color:ink, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
-                <FileText size={14} color="var(--brand)" style={{ flexShrink:0 }} />
-                <span style={{ overflow:'hidden', textOverflow:'ellipsis' }}>{file.name}</span>
-              </span>
-              <button onClick={()=>{setFile(null);setPages([])}} style={{ background:'none', border:'none', color:ink, cursor:'pointer', padding:'4px', borderRadius:'6px', display:'flex', alignItems:'center', flexShrink:0 }} aria-label="Remove file"><X size={14}/></button>
-            </div>
+          <div className="tp-controls-panel" style={{ width:'clamp(312px, 28vw, 400px)', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'16px', display:'flex', flexDirection:'column', gap:'16px', background:'var(--bg2)' }}>
+            <SimpleFileList files={files} activeId={activeItem?.id} onSelect={selectFile} onRemove={removeFile}
+              getRootProps={getRootProps} getInputProps={getInputProps} isDragActive={isDragActive} ink={ink} />
+
+            <Sec title="Apply to Pages" ink={ink}>
+              <div style={{ display:'flex', gap:'8px', flexWrap:'wrap' }}>
+                {['all','odd','even','first','last'].map(o=>{
+                  const active = rangePreset === o
+                  return (
+                    <button key={o} aria-pressed={active} onClick={()=>{setRangePreset(o);setCustomRange('')}} style={{ padding:'6px 10px', fontSize:'11px', fontWeight:active?700:600, borderRadius:'6px', border:`1px solid ${active?'var(--accent)':'var(--border)'}`, background:active?'var(--accent)':'var(--bg4)', color:active?'var(--ink-on-accent)':ink, cursor:'pointer', textTransform:'capitalize' }}>{o}</button>
+                  )
+                })}
+              </div>
+              <input value={customRange} onChange={e=>{setCustomRange(e.target.value);setRangePreset(e.target.value.trim()?'custom':'all')}} placeholder="e.g. 1-3, 5"
+                style={{ background:'var(--bg4)', color:ink, border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', fontSize:'12px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
+              <p style={{ fontSize:'11px', color:ink, margin:0 }}>Pages outside range show clean in preview</p>
+            </Sec>
 
             {/* Equal-width Text / Image mode tabs */}
             <div style={{ display:'flex', gap:'8px' }}>
@@ -278,21 +330,11 @@ export default function WatermarkToolPage({ onBack, initialFiles, dark, onToggle
               <Slider label="Opacity" value={opacity} min={0.03} max={0.7} step={0.01} onChange={setOpacity} fmt={v=>`${Math.round(v*100)}%`} ink={ink}/>
               {!tiled && mode==='text' && <Slider label="Rotation" value={rotation} min={-90} max={90} step={5} onChange={setRotation} fmt={v=>`${v}°`} ink={ink}/>}
             </Sec>
-            <Sec title="Apply to Pages" ink={ink}>
-              <div style={{ display:'flex', gap:'8px', flexWrap:'wrap' }}>
-                {['all','odd','even','first','last'].map(o=>(
-                  <button key={o} onClick={()=>setPageRange(o)} style={{ padding:'6px 10px', fontSize:'11px', fontWeight:600, borderRadius:'6px', border:`1px solid ${pageRange===o?'var(--brand)':'var(--border)'}`, background:pageRange===o?'rgba(249,115,22,0.18)':'var(--bg4)', color:ink, cursor:'pointer', textTransform:'capitalize' }}>{o}</button>
-                ))}
-              </div>
-              <input value={pageRange} onChange={e=>setPageRange(e.target.value)} placeholder="e.g. 1-3, 5"
-                style={{ background:'var(--bg4)', color:ink, border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', fontSize:'12px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
-              <p style={{ fontSize:'11px', color:ink, margin:0 }}>Pages outside range show clean in preview</p>
-            </Sec>
             {errMsg && <div style={{ display:'flex', gap:'8px', background:'rgba(229,83,75,0.1)', border:'1px solid rgba(229,83,75,0.3)', borderRadius:'6px', padding:'8px 12px', fontSize:'11px', color:'var(--red)' }}><AlertCircle size={12} style={{ flexShrink:0, marginTop:'1px' }}/> {errMsg}</div>}
             <button onClick={apply}
               disabled={!file||(mode==='text'&&!text.trim())||(mode==='image'&&!imageFile)||status==='loading'}
               style={{ width:'100%', height:'42px', flexShrink:0, marginTop:'auto', display:'flex', alignItems:'center', justifyContent:'center', gap:'8px', borderRadius:'6px', border:'none', background:status==='done'?'var(--green)':status==='loading'?'var(--bg3)':'var(--brand)', color:'var(--ink-on-accent)', fontWeight:700, fontSize:'13px', cursor:'pointer', transition:'background 0.2s, opacity 0.2s', whiteSpace:'nowrap' }}>
-              {status==='loading'?<><Loader2 size={14} className="spin"/> Processing {pct}%</>:status==='done'?<><CheckCircle size={14}/> Downloaded!</>:<><Download size={14}/> Download Watermarked PDF</>}
+              {status==='loading'?<><Loader2 size={14} className="spin"/> Processing {pct}%</>:status==='done'?<><CheckCircle size={14}/> Downloaded!</>:<><Download size={14}/> {files.length>1?`Download ${files.length} PDFs (.zip)`:'Download Watermarked PDF'}</>}
             </button>
           </div>
 

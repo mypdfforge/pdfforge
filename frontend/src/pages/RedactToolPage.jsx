@@ -11,6 +11,9 @@ import DropZone from '../components/DropZone'
 import { downloadBlob } from '../utils/api'
 import { getThumbnailsProgressive } from '../utils/thumbCache'
 import { clientRedact } from '../utils/pdfClient'
+import { runSimpleBatch } from '../utils/batchClient'
+import { SimpleFileList, DOC_COLORS } from '../components/BatchWorkspace'
+import { findTermRectsInItems, runOcrToSearchablePdf } from '../features/find-replace/findReplaceEngine'
 
 /* ─── pdf.js helper ───────────────────────────────────────────────────── */
 function getPdfjs() {
@@ -39,44 +42,20 @@ async function renderPageWithRedactions(pdfDoc, pageNum, terms, fillColor, regio
   // 1. Render the actual page
   await page.render({ canvasContext: ctx, viewport }).promise
 
-  // 2. Pull the text layer
-  const { items } = await page.getTextContent()
+  // 2. Pull the text layer (resolve font objects so proportional widths are accurate)
+  try { await page.getOperatorList?.() } catch {}
+  const { items, styles } = await page.getTextContent()
 
-  // 3. Draw a box over every matching text item
+  // 3. Draw a box over every matching span using proportional glyph widths
   const FILL_MAP = { black: '#000000', white: '#ffffff', grey: '#888888' }
   const activeTerms = terms.filter(t => t.text.trim())
   if (activeTerms.length > 0) {
     ctx.fillStyle = FILL_MAP[fillColor] || '#000000'
-
-    for (const term of activeTerms) {
-      const raw = term.text.trim()
-      let pattern
-      try {
-        const escaped = raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        const wrapped = term.wholeWord ? `\\b${escaped}\\b` : escaped
-        pattern = new RegExp(wrapped, term.caseSensitive ? 'g' : 'gi')
-      } catch { continue }
-
-      for (const item of items) {
-        if (!item.str) continue
-        pattern.lastIndex = 0
-
-        let match
-        while ((match = pattern.exec(item.str)) !== null) {
-          const [, , , sy, tx, ty] = item.transform
-          const charW      = item.str.length > 0 ? Math.abs(item.width) / item.str.length : 0
-          const xOffset    = match.index * charW
-          const matchWidth = match[0].length * charW
-          const h          = (Math.abs(sy) || 10) * scale * 1.25
-          const pad        = 2
-
-          const x = (tx + xOffset) * scale
-          const y = canvas.height - ty * scale
-
-          ctx.fillRect(x - pad, y - h - pad, matchWidth * scale + pad * 2, h + pad * 2)
-        }
-        pattern.lastIndex = 0
-      }
+    const pad = 1.5
+    const matchRects = findTermRectsInItems(items, styles, page, activeTerms, ctx)
+    for (const r of matchRects) {
+      const [x1, y1, x2, y2] = viewport.convertToViewportRectangle([r.x - pad, r.y - pad, r.x + r.w + pad, r.y + r.h + pad])
+      ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1))
     }
   }
 
@@ -111,18 +90,23 @@ function newTerm(text = '') {
 }
 
 /* ══════════════════════════════════════════════════════════════════════ */
+const MAX_BG_SCAN_BYTES = 50 * 1024 * 1024 // shortcut: skip background text scan on >50 MB files to avoid buffer spikes
+let rdSeq = 0
+
 export default function RedactToolPage({
   onBack, dark, onToggleTheme, onGoHome,
   showCategories, activeCategory, onCategoryChange,
   search, onSearch, initialFiles,
 }) {
-  const [file,         setFile]         = useState(initialFiles?.[0] ?? null)
+  const [files,        setFiles]        = useState([])
+  const [activeId,     setActiveId]     = useState(null)
   const [pages,        setPages]        = useState([])
   const [activePage,   setActivePage]   = useState(1)
   const [loading,      setLoading]      = useState(false)
   const [terms,        setTerms]        = useState([newTerm()])
-  const [regions,      setRegions]      = useState([]) // [{ id, page, xNorm, yNorm, wNorm, hNorm }]
-  const [termCounts,   setTermCounts]   = useState({}) // { [pageNum]: number }
+  const [regionsById,  setRegionsById]  = useState({}) // { [fileId]: [{ id, page, xNorm, yNorm, wNorm, hNorm }] }
+  const [scanById,     setScanById]     = useState({}) // { [fileId]: { counts, hits, numPages, skipped? } }
+  const [scanning,     setScanning]     = useState(false)
   const [dragBox,      setDragBox]      = useState(null)
   const [redactColor,  setRedactColor]  = useState('black')
   const [showPreview,  setShowPreview]  = useState(true)
@@ -130,38 +114,114 @@ export default function RedactToolPage({
   const [previewing,   setPreviewing]   = useState(false)
   const [status,       setStatus]       = useState('idle')
   const [errMsg,       setErrMsg]       = useState('')
+  const [prog,         setProg]         = useState(null)
+  const [scanned,      setScanned]      = useState(false)
+  const [ocrBusy,      setOcrBusy]      = useState(false)
+  const [ocrMsg,       setOcrMsg]       = useState('')
   // Bug 2 fix: separate counter to fire preview only after pdfDocRef is set
   const [previewReady, setPreviewReady] = useState(0)
 
-  const pdfDocRef = useRef(null)   // holds the live pdf.js document
+  const pdfDocRef = useRef(null)   // holds ONLY the active previewed pdf.js document
   const debRef    = useRef(null)
   const imgRef    = useRef(null)
+  const stopRef   = useRef(false)
+  const seededRef = useRef(false)
 
-  /* ── file load ─────────────────────────────────────────────────────── */
-  const loadFile = useCallback(async (f) => {
-    setFile(f); setPages([]); setPreviewCache({}); setErrMsg(''); setLoading(true)
-    setTerms([newTerm()]); setRegions([]); setTermCounts({}); setDragBox(null) // reset terms & regions on new file
-    setActivePage(1)
-    try {
-      const pdfjs    = getPdfjs()
-      const arrayBuf = await f.arrayBuffer()
-      const doc      = await pdfjs.getDocument({ data: arrayBuf, isEvalSupported: false }).promise
-      pdfDocRef.current = doc
-      // Bug 2 fix: trigger preview immediately once doc is ready, not via effect race
-      setPreviewReady(r => r + 1)
-    } catch (e) { console.error('pdf.js load error', e) }
+  const activeItem = files.find(x => x.id === activeId) || files[0] || null
+  const file = activeItem?.file || null
+  const regions = activeItem ? (regionsById[activeItem.id] || []) : []
+  const setRegions = (fn) => {
+    if (!activeItem) return
+    const id = activeItem.id
+    setRegionsById(prev => ({ ...prev, [id]: typeof fn === 'function' ? fn(prev[id] || []) : fn }))
+  }
+
+  /* ── file load (one previewed pdf.js doc at a time, destroyed on switch/unmount) ── */
+  useEffect(() => {
+    let off = false
+    clearTimeout(debRef.current)
+    pdfDocRef.current?.destroy?.()
+    pdfDocRef.current = null
+    setPages([]); setPreviewCache({}); setDragBox(null); setScanned(false)
+    if (!file) { setLoading(false); return }
+    setLoading(true)
+    ;(async () => {
+      try {
+        const pdfjs = getPdfjs()
+        const doc = await pdfjs.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise
+        if (off) { doc.destroy?.(); return }
+        pdfDocRef.current = doc
+        let chars = 0
+        for (let n = 1; n <= doc.numPages && chars < 10; n++) {
+          try {
+            const { items } = await (await doc.getPage(n)).getTextContent()
+            for (const it of items) chars += (it.str || '').replace(/\s+/g, '').length
+          } catch {}
+        }
+        if (off) return
+        setScanned(chars < 10)
+        setPreviewReady(r => r + 1)
+      } catch (e) { if (!off) console.error('pdf.js load error', e) }
+    })()
     let first = true
-    getThumbnailsProgressive(f, (t) => {
+    getThumbnailsProgressive(file, (t) => {
+      if (off) return
       if (first) { setLoading(false); first = false }
       if (t.img) setPages(p => [...p, t])
-    }, 5)
+    }, 5).catch(() => { if (!off) setLoading(false) })
+    return () => {
+      off = true
+      clearTimeout(debRef.current)
+      pdfDocRef.current?.destroy?.()
+      pdfDocRef.current = null
+    }
+  }, [file])
+
+  const handleRunOcr = async () => {
+    if (!activeItem || ocrBusy) return
+    const targetId = activeItem.id
+    setOcrBusy(true); setErrMsg(''); setOcrMsg('Starting OCR…')
+    try {
+      const raw = new Uint8Array(await activeItem.file.arrayBuffer())
+      const ocrBytes = await runOcrToSearchablePdf(raw, (msg) => setOcrMsg(msg))
+      const nextFile = new File([ocrBytes], activeItem.file.name || 'document.pdf', { type: 'application/pdf' })
+      setFiles(prev => prev.map(x => x.id === targetId ? { ...x, file: nextFile } : x))
+    } catch (e) {
+      setErrMsg(e?.message || 'OCR failed.')
+    } finally {
+      setOcrBusy(false); setOcrMsg('')
+    }
+  }
+
+  const onDrop = useCallback(accepted => {
+    if (!accepted?.length) return
+    const items = accepted.map(f => { const id = `rd${++rdSeq}`; return { id, file: f, color: DOC_COLORS[(rdSeq - 1) % DOC_COLORS.length] } })
+    setFiles(prev => [...prev, ...items])
+    setActiveId(prev => prev || items[0].id)
+    setErrMsg('')
   }, [])
-
-  const onDrop = useCallback(accepted => { if (accepted[0]) loadFile(accepted[0]) }, [loadFile])
   const { getRootProps, getInputProps, isDragActive } =
-    useDropzone({ onDrop, accept: { 'application/pdf': ['.pdf'] }, maxFiles: 1 })
+    useDropzone({ onDrop, accept: { 'application/pdf': ['.pdf'] } })
 
-  useEffect(() => { if (initialFiles?.[0] && !file) loadFile(initialFiles[0]) }, []) // eslint-disable-line
+  useEffect(() => {
+    if (!seededRef.current && initialFiles?.length) {
+      seededRef.current = true
+      onDrop(initialFiles)
+    }
+  }, [initialFiles, onDrop])
+
+  const jumpTo = (id, page) => {
+    setActivePage(page)
+    if (id !== activeItem?.id) setActiveId(id)
+  }
+  const selectFile = (id) => jumpTo(id, 1)
+  const removeFile = (id) => {
+    const next = files.filter(x => x.id !== id)
+    setFiles(next)
+    setRegionsById(prev => { const n = { ...prev }; delete n[id]; return n })
+    setScanById(prev => { const n = { ...prev }; delete n[id]; return n })
+    if (id === activeItem?.id) { setActiveId(next[0]?.id ?? null); setActivePage(1) }
+  }
 
   /* ── pixel-accurate live preview ────────────────────────────────────── */
   useEffect(() => {
@@ -182,38 +242,53 @@ export default function RedactToolPage({
   // previewReady fires once doc is loaded; activePage/terms/regions/redactColor fire on user changes
   }, [activePage, terms, regions, redactColor, showPreview, previewReady])
 
-  // Count term matches per page for the Pages strip badge
+  // Sequentially scan text layer of every PDF (no getOperatorList, no canvas, doc.destroy() after each file)
   useEffect(() => {
-    const doc = pdfDocRef.current
     const active = terms.filter(t => t.text.trim())
-    if (!doc || !active.length) { setTermCounts({}); return }
+    if (!files.length || !active.length) { setScanById({}); setScanning(false); return }
     let cancelled = false
     const timer = setTimeout(async () => {
-      const counts = {}
-      const patterns = active.map(t => {
-        const esc = t.text.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        return new RegExp(t.wholeWord ? `\\b${esc}\\b` : esc, t.caseSensitive ? 'g' : 'gi')
-      })
-      for (let n = 1; n <= doc.numPages; n++) {
-        if (cancelled) return
+      setScanning(true)
+      const pdfjs = getPdfjs()
+      for (const item of files) {
+        if (cancelled) break
+        if (item.file.size > MAX_BG_SCAN_BYTES) {
+          setScanById(prev => ({ ...prev, [item.id]: { counts: {}, hits: {}, numPages: 0, skipped: true } }))
+          continue
+        }
+        let doc = null
         try {
-          const page = await doc.getPage(n)
-          const { items } = await page.getTextContent()
-          let c = 0
-          for (const it of items) {
-            if (!it.str) continue
-            for (const p of patterns) {
-              p.lastIndex = 0
-              while (p.exec(it.str) !== null) { c++; if (p.lastIndex === 0) break }
-            }
+          doc = await pdfjs.getDocument({ data: await item.file.arrayBuffer(), isEvalSupported: false }).promise
+          if (cancelled) break
+          const counts = {}, hits = {}
+          for (let n = 1; n <= doc.numPages; n++) {
+            if (cancelled) break
+            try {
+              const page = await doc.getPage(n)
+              const { items, styles } = await page.getTextContent()
+              for (const t of active) {
+                const c = findTermRectsInItems(items, styles, page, [t], null).length
+                if (c) {
+                  counts[n] = (counts[n] || 0) + c
+                  hits[t.id] = (hits[t.id] || 0) + c
+                }
+              }
+              page.cleanup?.()
+            } catch {}
+            await new Promise(r => setTimeout(r, 0))
           }
-          counts[n] = c
-        } catch {}
+          if (!cancelled) {
+            const numPages = doc.numPages
+            setScanById(prev => ({ ...prev, [item.id]: { counts, hits, numPages } }))
+          }
+        } catch {} finally {
+          try { await doc?.destroy?.() } catch {}
+        }
       }
-      if (!cancelled) setTermCounts(counts)
-    }, 180)
-    return () => { cancelled = true; clearTimeout(timer) }
-  }, [terms, previewReady])
+      if (!cancelled) setScanning(false)
+    }, 450)
+    return () => { cancelled = true; clearTimeout(timer); setScanning(false) }
+  }, [files, terms])
 
   const activeThumb = pages.find(p => p.page === activePage)
   const previewSrc  = showPreview ? previewCache[activePage] : activeThumb?.img
@@ -223,8 +298,26 @@ export default function RedactToolPage({
   const removeTerm = id           => setTerms(t => t.filter(x => x.id !== id))
   const updateTerm = (id, patch)  => setTerms(t => t.map(x => x.id === id ? { ...x, ...patch } : x))
   const activeTerms = terms.filter(t => t.text.trim())
-  const canRedact   = activeTerms.length > 0 || regions.length > 0
+  const totalBoxes  = Object.values(regionsById).reduce((s, a) => s + a.length, 0)
+  const canRedact   = activeTerms.length > 0 || totalBoxes > 0
   const pageRegions = regions.filter(r => r.page === activePage)
+  const termCounts   = (activeItem && scanById[activeItem.id]?.counts) || {}
+  const termHits     = (activeItem && scanById[activeItem.id]?.hits) || {}
+  const totalRedacts = Object.values(termCounts).reduce((s, n) => s + n, 0) + regions.length
+  const matchedPages = pages
+    .map(p => ({ page: p.page, count: (termCounts[p.page] || 0) + regions.filter(r => r.page === p.page).length }))
+    .filter(x => x.count > 0)
+  const fileMatchGroups = files.map((item, i) => {
+    const sc = scanById[item.id]
+    const boxMap = {}
+    for (const r of (regionsById[item.id] || [])) boxMap[r.page] = (boxMap[r.page] || 0) + 1
+    const pageNums = new Set([...Object.keys(sc?.counts || {}).map(Number), ...Object.keys(boxMap).map(Number)])
+    const mp = [...pageNums].sort((a, b) => a - b)
+      .map(pg => ({ page: pg, count: (sc?.counts?.[pg] || 0) + (boxMap[pg] || 0) }))
+      .filter(x => x.count > 0)
+    return { item, idx: i + 1, pages: mp, total: mp.reduce((s, x) => s + x.count, 0), skipped: !!sc?.skipped }
+  })
+  const totalAllRedacts = fileMatchGroups.reduce((s, g) => s + g.total, 0)
 
   /* ── region box drawing ──────────────────────────────────────────────── */
   const normPoint = (e) => {
@@ -259,18 +352,30 @@ export default function RedactToolPage({
     }
   }
 
-  /* ── apply / download ────────────────────────────────────────────────── */
+  /* ── apply / download (strictly sequential, 1 file at a time) ───────── */
   const apply = async () => {
-    if (!file || !canRedact) return
-    setStatus('loading'); setErrMsg('')
+    if (!files.length || !canRedact) return
+    stopRef.current = false
+    setStatus('loading'); setErrMsg(''); setProg({ done: 0, total: files.length, label: '' })
     try {
-      const { data } = await clientRedact(file, activeTerms, redactColor, null, regions)
-      downloadBlob(data, 'redacted.pdf')
+      const rawFiles = files.map(x => x.file)
+      const isBatch = rawFiles.length > 1
+      const res = await runSimpleBatch(
+        rawFiles,
+        (f, onP, idx) => clientRedact(f, activeTerms, redactColor, onP, regionsById[files[idx].id] || []),
+        'redacted',
+        (p) => setProg(p),
+        { shouldCancel: () => stopRef.current },
+      )
+      downloadBlob(res.data, isBatch ? 'redacted_files.zip' : 'redacted.pdf')
+      if (res.errors?.length) setErrMsg(`${res.errors.length} file(s) skipped/failed: ${res.errors.join('; ')}`)
       setStatus('done')
       setTimeout(() => setStatus('idle'), 3000)
     } catch (e) {
-      setErrMsg(e.message || 'Redaction failed')
+      if (e?.message !== 'cancelled') setErrMsg(e.message || 'Redaction failed')
       setStatus('idle')
+    } finally {
+      setProg(null)
     }
   }
 
@@ -285,28 +390,47 @@ export default function RedactToolPage({
         onCategoryChange={onCategoryChange} search={search} onSearch={onSearch}
       />
 
+      {file && scanned && (
+        <div style={{
+          background: 'rgba(245, 158, 11, 0.14)', borderBottom: '1px solid rgba(245, 158, 11, 0.4)',
+          padding: '8px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px',
+          fontSize: '12px', color: 'var(--text)', flexShrink: 0,
+        }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <AlertCircle size={15} color="#d97706" />
+            <span><strong>No text layer found.</strong> {ocrBusy ? (ocrMsg || 'Running OCR…') : 'Run in-browser OCR to search & redact text on this scanned PDF.'}</span>
+          </span>
+          <button
+            onClick={handleRunOcr}
+            disabled={ocrBusy}
+            style={{
+              background: 'var(--gold)', color: 'var(--ink-on-accent)', border: 'none', borderRadius: '6px',
+              padding: '5px 12px', fontSize: '12px', fontWeight: 600, cursor: ocrBusy ? 'wait' : 'pointer', flexShrink: 0,
+              display: 'inline-flex', alignItems: 'center', gap: '6px',
+            }}
+          >
+            {ocrBusy ? <><Loader2 size={12} className="spin" /> Running OCR…</> : 'Run OCR'}
+          </button>
+        </div>
+      )}
+
       {/* ── Drop zone ── */}
       {!file ? (
         <DropZone
           getRootProps={getRootProps}
           getInputProps={getInputProps}
           isDragActive={isDragActive}
+          subtitle="or click to browse — multiple PDFs supported"
           icon={<Lock size={22} />}
         />
       ) : (
         <div className="tp-split-wrap" style={{ display: 'flex', flex: 1, overflow: 'hidden', minHeight: 0 }}>
 
           {/* ════ Panel 1 — Settings (312px, matching WatermarkToolPage) ════ */}
-          <div className="tp-controls-panel" style={{ width: '312px', flexShrink: 0, borderRight: '1px solid var(--border)', overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '16px', background: 'var(--bg2)' }}>
+          <div className="tp-controls-panel" style={{ width: 'clamp(312px, 28vw, 400px)', flexShrink: 0, borderRight: '1px solid var(--border)', overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '16px', background: 'var(--bg2)' }}>
 
-            {/* File chip */}
-            <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: '6px', padding: '8px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-              <span style={{ display:'flex', alignItems:'center', gap:'8px', fontSize: '12px', fontWeight: 500, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth:0 }}>
-                <FileText size={14} color="var(--brand)" style={{ flexShrink:0 }} />
-                <span style={{ overflow:'hidden', textOverflow:'ellipsis' }}>{file.name}</span>
-              </span>
-              <button onClick={() => { setFile(null); setPages([]); pdfDocRef.current = null }} style={{ background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', padding:'4px', borderRadius: '6px', display:'flex', alignItems:'center', flexShrink: 0 }} aria-label="Remove file"><X size={14} /></button>
-            </div>
+            <SimpleFileList files={files} activeId={activeItem?.id} onSelect={selectFile} onRemove={removeFile}
+              getRootProps={getRootProps} getInputProps={getInputProps} isDragActive={isDragActive} />
 
             {/* ── Redact Terms ── */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -361,12 +485,44 @@ export default function RedactToolPage({
                   {activeTerms.map(t => {
                     const termIdx = terms.findIndex(x => x.id === t.id)
                     const col = BADGE_COLORS[termIdx % BADGE_COLORS.length]
+                    const n = termHits[t.id] || 0
                     return (
-                      <span key={t.id} style={{ fontSize: '11px', fontWeight: 700, padding: '3px 8px', borderRadius: '6px', background: col + '22', color: col, border: `1px solid ${col}55` }}>
-                        {t.text.length > 16 ? t.text.slice(0, 14) + '…' : t.text}
+                      <span key={t.id} style={{ fontSize: '11px', fontWeight: 700, padding: '3px 8px', borderRadius: '6px', background: n ? col + '22' : 'var(--bg3)', color: n ? col : 'var(--text3)', border: `1px solid ${n ? col + '55' : 'var(--border)'}` }}>
+                        {t.text.length > 14 ? t.text.slice(0, 12) + '…' : t.text} · {n}
                       </span>
                     )
                   })}
+                </div>
+              )}
+
+              {(totalAllRedacts > 0 || (activeTerms.length > 0 && files.length > 0)) && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '2px' }}>
+                  <span style={{ fontSize: '11px', color: 'var(--text3)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    Jump to page ({totalAllRedacts} total{files.length > 1 ? ` · ${files.length} PDFs` : ''})
+                    {scanning && <Loader2 size={10} className="spin" />}
+                  </span>
+                  {fileMatchGroups.filter(g => g.total > 0 || g.skipped || files.length > 1).map(g => (
+                    <div key={g.item.id} style={{ borderLeft: `3px solid ${g.item.color}`, paddingLeft: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      {files.length > 1 && (
+                        <span title={g.item.file.name} style={{ fontSize: '11px', fontWeight: 600, color: g.total > 0 ? g.item.color : 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          Doc {g.idx}: {g.item.file.name} · {g.skipped ? '>50 MB (skipped)' : g.total}
+                        </span>
+                      )}
+                      {g.pages.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                          {g.pages.map(mp => {
+                            const on = g.item.id === activeItem?.id && activePage === mp.page
+                            return (
+                              <button key={mp.page} type="button" aria-pressed={on} onClick={() => jumpTo(g.item.id, mp.page)}
+                                style={{ height: '26px', padding: '0 8px', borderRadius: '6px', fontSize: '11px', fontWeight: on ? 700 : 600, cursor: 'pointer', border: `1px solid ${g.item.color}`, background: on ? g.item.color : 'var(--bg4)', color: on ? '#fff' : 'var(--text)' }}>
+                                p.{mp.page} ({mp.count})
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -375,10 +531,10 @@ export default function RedactToolPage({
             <div style={{ borderTop: '1px solid var(--border)', paddingTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <p style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '.04em', color: 'var(--text)', margin: 0 }}>Drawn Boxes</p>
-                <span style={{ fontSize: '11px', color: regions.length ? 'var(--red)' : 'var(--text3)', fontWeight: 700 }}>{regions.length} total</span>
+                <span style={{ fontSize: '11px', color: regions.length ? 'var(--red)' : 'var(--text3)', fontWeight: 700 }}>{regions.length} this PDF</span>
               </div>
               <p style={{ fontSize: '11px', color: 'var(--text3)', margin: 0, lineHeight: 1.4 }}>
-                Drag on any page preview to redact scans, images, or signatures.
+                Drag on any page preview to redact scans, images, or signatures. Boxes apply only to this PDF; terms apply to all PDFs.
               </p>
               {pageRegions.length > 0 && (
                 <button
@@ -436,7 +592,7 @@ export default function RedactToolPage({
 
             <button
               onClick={apply}
-              disabled={!file || status === 'loading' || !canRedact}
+              disabled={!files.length || status === 'loading' || !canRedact}
               title={!canRedact ? 'Add a term or draw a redaction box' : ''}
               style={{
                 width: '100%', height: '42px', flexShrink: 0, marginTop: 'auto',
@@ -450,11 +606,20 @@ export default function RedactToolPage({
               }}
             >
               {status === 'loading'
-                ? <><Loader2 size={14} className="spin" /> Redacting…</>
+                ? <><Loader2 size={14} className="spin" /> {prog?.label ? prog.label : 'Redacting…'} {prog?.total ? `${Math.round((prog.done / prog.total) * 100)}%` : ''}</>
                 : status === 'done'
                   ? <><CheckCircle size={14} /> Downloaded!</>
-                  : <><Download size={14} /> Redact &amp; Download</>}
+                  : <><Download size={14} /> {files.length > 1 ? `Redact ${files.length} PDFs (.zip)` : 'Redact & Download'}</>}
             </button>
+            {status === 'loading' && files.length > 1 && (
+              <button
+                type="button"
+                onClick={() => { stopRef.current = true }}
+                style={{ width: '100%', height: '34px', flexShrink: 0, borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg3)', color: 'var(--text2)', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+              >
+                Cancel Batch
+              </button>
+            )}
           </div>
 
           {/* ════ Panel 2 — Thumbnail strip (168px, matching WatermarkToolPage) ════ */}
@@ -488,8 +653,10 @@ export default function RedactToolPage({
             {/* Header bar */}
             <div className="tp-preview-head" style={{ padding: '8px 16px', borderBottom: '1px solid var(--border)', background: 'var(--bg2)', display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
               <span style={{ fontSize: '13px', color: 'var(--text)', fontWeight: 600 }}>Page {activePage} of {pages.length}</span>
-              <span style={{ fontSize: '12px', color: canRedact ? 'var(--red)' : 'var(--text3)' }}>
-                {canRedact ? `● ${activeTerms.length} term${activeTerms.length === 1 ? '' : 's'}, ${regions.length} box${regions.length === 1 ? '' : 'es'}` : '○ no redactions set'}
+              <span style={{ fontSize: '12px', color: totalRedacts > 0 ? 'var(--red)' : 'var(--text3)', fontWeight: totalRedacts > 0 ? 600 : 400 }}>
+                {totalRedacts > 0
+                  ? `● ${totalRedacts} redaction${totalRedacts === 1 ? '' : 's'} on ${matchedPages.length} page${matchedPages.length === 1 ? '' : 's'}`
+                  : canRedact ? '○ no matches in this PDF' : '○ no redactions set'}
               </span>
               {previewing && (
                 <span style={{ fontSize: '12px', color: 'var(--red)', marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -527,9 +694,10 @@ export default function RedactToolPage({
                       {activeTerms.map(t => {
                         const termIdx = terms.findIndex(x => x.id === t.id)
                         const col = BADGE_COLORS[termIdx % BADGE_COLORS.length]
+                        const n = termHits[t.id] || 0
                         return (
-                          <span key={t.id} style={{ fontSize: '11px', fontWeight: 700, padding: '3px 9px', borderRadius: '6px', background: col + '22', color: col, border: `1px solid ${col}55` }}>
-                            ■ "{t.text}"
+                          <span key={t.id} style={{ fontSize: '11px', fontWeight: 700, padding: '3px 9px', borderRadius: '6px', background: n ? col + '22' : 'var(--bg2)', color: n ? col : 'var(--text3)', border: `1px solid ${n ? col + '55' : 'var(--border)'}` }}>
+                            ■ "{t.text}" · {n}
                             {t.caseSensitive && <span style={{ opacity: 0.7 }}> Aa</span>}
                             {t.wholeWord     && <span style={{ opacity: 0.7 }}> W</span>}
                           </span>

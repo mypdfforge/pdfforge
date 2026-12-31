@@ -53,13 +53,13 @@ function DrawTab({ onSig, ink }) {
   const start = (e, ref) => {
     drawing.current = true
     const c = ref.current, ctx = c.getContext('2d'), [x, y] = pos(e, c)
-    ctx.beginPath(); ctx.moveTo(x, y); e.preventDefault()
+    ctx.beginPath(); ctx.moveTo(x, y); if (!e.touches) e.preventDefault()
   }
   const move = (e, ref, lineW) => {
     if (!drawing.current) return
     const c = ref.current, ctx = c.getContext('2d'), [x, y] = pos(e, c)
     ctx.lineWidth = lineW; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111'
-    ctx.lineTo(x, y); ctx.stroke(); setHasStrokes(true); e.preventDefault()
+    ctx.lineTo(x, y); ctx.stroke(); setHasStrokes(true); if (!e.touches) e.preventDefault()
   }
   const stop = () => { drawing.current = false }
 
@@ -109,16 +109,16 @@ function DrawTab({ onSig, ink }) {
       </div>
 
       {expanded && (
-        <div onClick={e => e.target === e.currentTarget && finishModal()}
-          style={{ position:'fixed', inset:0, zIndex:9999, background:'rgba(0,0,0,0.68)', display:'flex', alignItems:'center', justifyContent:'center', padding:'20px' }}>
-          <div style={{ background:'var(--bg2)', border:'1px solid var(--border)', borderRadius:'12px', padding:'16px', width:'min(760px, 95vw)', boxShadow:'0 20px 60px rgba(0,0,0,0.55)', display:'flex', flexDirection:'column', gap:'12px' }}>
+        <div role="dialog" aria-modal="true" aria-label="Draw your signature" onClick={e => e.target === e.currentTarget && finishModal()}
+          style={{ position:'fixed', inset:0, zIndex:9999, background:'rgba(0,0,0,0.68)', display:'flex', alignItems:'center', justifyContent:'center', padding:'10px' }}>
+          <div style={{ background:'var(--bg2)', border:'1px solid var(--border)', borderRadius:'12px', padding:'12px', width:'min(760px, 100%)', boxShadow:'0 20px 60px rgba(0,0,0,0.55)', display:'flex', flexDirection:'column', gap:'12px' }}>
             <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
               <span style={{ fontSize:'14px', fontWeight:700, color:ink }}>Draw Your Signature</span>
               <button onClick={() => setExpanded(false)} style={{ background:'none', border:'none', color:ink, cursor:'pointer', padding:'4px', display:'flex' }} aria-label="Close"><X size={16}/></button>
             </div>
             <div style={{ position:'relative', borderRadius:'8px', overflow:'hidden', border:'1.5px solid var(--border)' }}>
-              <canvas aria-label="Expanded signature drawing pad" ref={modalCvRef} width={760} height={320}
-                style={{ display:'block', background:'var(--paper)', cursor:'crosshair', touchAction:'none', width:'100%', height:'auto', maxHeight:'55vh' }}
+              <canvas aria-label="Expanded signature drawing pad" ref={modalCvRef} width={760} height={420}
+                style={{ display:'block', background:'var(--paper)', cursor:'crosshair', touchAction:'none', width:'100%', height:'auto', minHeight:'180px', maxHeight:'60vh' }}
                 onMouseDown={e => start(e, modalCvRef)} onMouseMove={e => move(e, modalCvRef, 4)} onMouseUp={stop} onMouseLeave={stop}
                 onTouchStart={e => start(e, modalCvRef)} onTouchMove={e => move(e, modalCvRef, 4)} onTouchEnd={stop}/>
               {!hasStrokes && <p style={{ position:'absolute', top:'50%', left:'50%', transform:'translate(-50%,-50%)', fontSize:'14px', color:'var(--text3)', pointerEvents:'none', margin:0 }}>Sign here</p>}
@@ -354,7 +354,7 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
         <div className="tp-split-wrap" style={{ display:'flex', flex:1, overflow:'hidden', minHeight:0 }}>
 
           {/* ━━ Panel 1: Settings (312px, 8px grid) — scrolls independently ━━ */}
-          <div className="tp-controls-panel" style={{ width:'312px', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'16px', display:'flex', flexDirection:'column', gap:'16px', background:'var(--bg2)' }}>
+          <div className="tp-controls-panel" style={{ width:'clamp(312px, 28vw, 400px)', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'16px', display:'flex', flexDirection:'column', gap:'16px', background:'var(--bg2)' }}>
 
             {/* File chip */}
             <div style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', display:'flex', alignItems:'center', justifyContent:'space-between', gap:'8px' }}>
@@ -492,11 +492,11 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
                 <span style={{ fontSize:'12px', color:ink }}>Click “Place on Page” to add a signature</span>
               )}
               <div style={{ display:'flex', gap:'8px', marginLeft:'auto' }}>
-                <button onClick={()=>setActivePage(p=>Math.max(1,p-1))} disabled={activePage<=1}
+                <button aria-label="Previous page" onClick={()=>setActivePage(p=>Math.max(1,p-1))} disabled={activePage<=1}
                   style={{ width:'32px', height:'32px', borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg3)', color:ink, cursor:activePage<=1?'not-allowed':'pointer', display:'flex', alignItems:'center', justifyContent:'center', opacity:activePage<=1?0.4:1 }}>
                   <ChevronLeft size={14}/>
                 </button>
-                <button onClick={()=>setActivePage(p=>Math.min(pages.length,p+1))} disabled={activePage>=pages.length}
+                <button aria-label="Next page" onClick={()=>setActivePage(p=>Math.min(pages.length,p+1))} disabled={activePage>=pages.length}
                   style={{ width:'32px', height:'32px', borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg3)', color:ink, cursor:activePage>=pages.length?'not-allowed':'pointer', display:'flex', alignItems:'center', justifyContent:'center', opacity:activePage>=pages.length?0.4:1 }}>
                   <ChevronRight size={14}/>
                 </button>
@@ -519,7 +519,7 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
                   <p style={{ fontSize:'12px', color:ink, marginBottom:'12px', textAlign:'center', fontWeight:500 }}>
                     {(sigsByPage[activePage]||[]).filter(s=>!s.locked).length > 0
                       ? 'Drag sigs to position, corner to resize, Done to lock'
-                      : 'Use the left panel to create and place a signature'}
+                      : 'Use the signature panel to create and place a signature'}
                   </p>
                   <div style={{ position:'relative', display:'inline-block', width:'100%' }}>
                     {/* Page image — constrained to fit screen */}
@@ -544,8 +544,8 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
 
                         {/* Resize handle */}
                         {!sig.locked && (
-                          <div onPointerDown={e=>startResize(e,activePage,sig.id,sig.w,sig.h)}
-                            style={{ position:'absolute', bottom:-8, right:-8, width:18, height:18, background:'var(--brand)', borderRadius:'4px', cursor:'se-resize', touchAction:'none', border:'2px solid var(--ink-on-accent)', zIndex:2 }}/>
+                          <div aria-label="Resize signature" onPointerDown={e=>startResize(e,activePage,sig.id,sig.w,sig.h)}
+                            style={{ position:'absolute', bottom:-12, right:-12, width:28, height:28, background:'var(--brand)', borderRadius:'6px', cursor:'se-resize', touchAction:'none', border:'2px solid var(--ink-on-accent)', zIndex:2 }}/>
                         )}
 
                         {/* ✓ Done button floats above sig box */}
@@ -557,7 +557,7 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
                         )}
 
                         {/* Delete × button */}
-                        <button onClick={()=>deleteSig(activePage,sig.id)}
+                        <button aria-label="Delete signature" onClick={()=>deleteSig(activePage,sig.id)}
                           style={{ position:'absolute', top:-8, right:-8, width:16, height:16, borderRadius:'50%', background:'var(--red)', border:'2px solid var(--ink-on-accent)', color:'var(--ink-on-accent)', fontSize:'10px', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', zIndex:10 }}>
                           ×
                         </button>

@@ -10,6 +10,8 @@ import {
 } from 'lucide-react'
 import { clientPageNumbers } from '../utils/editClient'
 import { downloadBlob } from '../utils/api'
+import { runSimpleBatch } from '../utils/batchClient'
+import { SimpleFileList, DOC_COLORS } from '../components/BatchWorkspace'
 import { getThumbnailsProgressive, getFullResPage } from '../utils/thumbCache'
 
 const FONTS = ['Helvetica', 'Times New Roman', 'Courier', 'Arial', 'Georgia']
@@ -103,19 +105,23 @@ function PageRangeControl({ onChange, ink }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
       <div style={{ display: 'flex', gap: '8px' }}>
-        {['all', 'odd', 'even', 'custom'].map(o => (
-          <button
-            key={o}
-            onClick={() => handleMode(o)}
-            style={{
-              flex: 1, height: '32px', fontSize: '11px', fontWeight: 600, borderRadius: '6px',
-              border: `1px solid ${mode === o ? 'var(--brand)' : 'var(--border)'}`,
-              background: mode === o ? 'rgba(249,115,22,0.18)' : 'var(--bg3)',
-              color: ink,
-              cursor: 'pointer', textTransform: 'capitalize',
-            }}
-          >{o}</button>
-        ))}
+        {['all', 'odd', 'even', 'custom'].map(o => {
+          const active = mode === o
+          return (
+            <button
+              key={o}
+              aria-pressed={active}
+              onClick={() => handleMode(o)}
+              style={{
+                flex: 1, height: '32px', fontSize: '11px', fontWeight: active ? 700 : 600, borderRadius: '6px',
+                border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                background: active ? 'var(--accent)' : 'var(--bg3)',
+                color: active ? 'var(--ink-on-accent)' : ink,
+                cursor: 'pointer', textTransform: 'capitalize',
+              }}
+            >{o}</button>
+          )
+        })}
       </div>
       {mode === 'custom' && (
         <input
@@ -156,11 +162,14 @@ function isPageSelected(n, total, range) {
 }
 
 /* ── Main component ───────────────────────────────────────────────────── */
+let pnSeq = 0
+
 export default function PageNumberToolPage({
   onBack, initialFiles, dark, onToggleTheme, onGoHome,
   showCategories, activeCategory, onCategoryChange, search, onSearch,
 }) {
-  const [file,       setFile]       = useState(null)
+  const [files,      setFiles]      = useState([])
+  const [activeId,   setActiveId]   = useState(null)
   const [pages,      setPages]      = useState([])
   const [activePage, setActivePage] = useState(1)
   const [loading,    setLoading]    = useState(false)
@@ -192,13 +201,18 @@ export default function PageNumberToolPage({
   const [pct,    setPct]    = useState(0)
 
 
+  const activeItem = files.find(x => x.id === activeId) || files[0] || null
+  const file = activeItem?.file || null
+
   const onDrop = useCallback(accepted => {
-    const f = accepted[0]; setFile(f); setPages([]); setErrMsg(''); setLoading(true)
-    let first = true
-    getThumbnailsProgressive(f, t => { if (first) { setLoading(false); first = false }; if (t.img) setPages(p => [...p, t]) }, 5)
+    if (!accepted?.length) return
+    const items = accepted.map(f => { const id = `pn${++pnSeq}`; return { id, file: f, color: DOC_COLORS[(pnSeq - 1) % DOC_COLORS.length] } })
+    setFiles(prev => [...prev, ...items])
+    setActiveId(prev => prev || items[0].id)
+    setErrMsg('')
   }, [])
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    onDrop, accept: { 'application/pdf': ['.pdf'] }, maxFiles: 1,
+    onDrop, accept: { 'application/pdf': ['.pdf'] },
   })
   const seededRef = useRef(false)
   useEffect(() => {
@@ -207,6 +221,31 @@ export default function PageNumberToolPage({
       onDrop(initialFiles)
     }
   }, [initialFiles, onDrop])
+
+  const selectFile = (id) => {
+    if (id === activeItem?.id) { setActivePage(1); return }
+    setActiveId(id); setActivePage(1); setPages([]); setHiResImg(null)
+  }
+  const removeFile = (id) => {
+    setFiles(prev => {
+      const next = prev.filter(x => x.id !== id)
+      if (id === activeItem?.id) { setActiveId(next[0]?.id ?? null); setActivePage(1); setPages([]); setHiResImg(null) }
+      return next
+    })
+  }
+
+  useEffect(() => {
+    if (!file) { setPages([]); setLoading(false); return }
+    let off = false
+    setPages([]); setLoading(true)
+    let first = true
+    getThumbnailsProgressive(file, t => {
+      if (off) return
+      if (first) { setLoading(false); first = false }
+      if (t.img) setPages(p => [...p, t])
+    }, 5).catch(() => { if (!off) setLoading(false) })
+    return () => { off = true }
+  }, [file])
 
   const activeThumb = pages.find(p => p.page === activePage)
   const [hiResImg, setHiResImg] = useState(null)
@@ -232,11 +271,15 @@ export default function PageNumberToolPage({
   })
 
   const apply = async () => {
-    if (!file) return
+    if (!files.length) return
     setState('loading'); setErrMsg(''); setPct(0)
     try {
-      const response = await clientPageNumbers(file, buildOpts(), p => setPct(Math.round(p.done / p.total * 100)))
-      downloadBlob(response.data, 'numbered.pdf')
+      const rawFiles = files.map(x => x.file)
+      const isBatch = rawFiles.length > 1
+      const opts = buildOpts()
+      const response = await runSimpleBatch(rawFiles, (f, p) => clientPageNumbers(f, opts, p), 'numbered', p => setPct(Math.round((p.done / Math.max(1, p.total)) * 100)))
+      downloadBlob(response.data, isBatch ? 'numbered_files.zip' : 'numbered.pdf')
+      if (response.errors?.length) setErrMsg(`${response.errors.length} file(s) failed: ${response.errors.join('; ')}`)
       setState('done'); setTimeout(() => setState('idle'), 3000)
     } catch (e) {
       setErrMsg('Error: ' + (e.response?.data?.detail || e.message)); setState('idle')
@@ -261,6 +304,7 @@ export default function PageNumberToolPage({
           getRootProps={getRootProps}
           getInputProps={getInputProps}
           isDragActive={isDragActive}
+          subtitle="or click to browse — multiple PDFs supported"
           icon={<span style={{ fontSize: '20px', fontWeight: 700 }}>#</span>}
         />
       ) : (
@@ -268,20 +312,10 @@ export default function PageNumberToolPage({
         <div className="tp-split-wrap" style={{ display: 'flex', flex: 1, overflow: 'hidden', minHeight: 0 }}>
 
           {/* ━━ Panel 1: Settings (312px) ━━ */}
-          <div className="tp-controls-panel" style={{ width: '312px', flexShrink: 0, borderRight: '1px solid var(--border)', overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '16px', background: 'var(--bg2)' }}>
+          <div className="tp-controls-panel" style={{ width: 'clamp(312px, 28vw, 400px)', flexShrink: 0, borderRight: '1px solid var(--border)', overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '16px', background: 'var(--bg2)' }}>
 
-            {/* File pill */}
-            <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: '6px', padding: '8px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-              <span style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 500, color: ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
-                <FileText size={14} color="var(--brand)" style={{ flexShrink: 0 }} />
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{file.name}</span>
-              </span>
-              <button
-                onClick={() => { setFile(null); setPages([]); setErrMsg('') }}
-                style={{ background: 'none', border: 'none', color: ink, cursor: 'pointer', padding: '4px', borderRadius: '6px', display: 'flex', alignItems: 'center', flexShrink: 0 }}
-                aria-label="Remove file"
-              ><X size={14} /></button>
-            </div>
+            <SimpleFileList files={files} activeId={activeItem?.id} onSelect={selectFile} onRemove={removeFile}
+              getRootProps={getRootProps} getInputProps={getInputProps} isDragActive={isDragActive} ink={ink} />
 
             {/* ── Page Number Options ── */}
             <Section title="Page Number Options" ink={ink} noBorder>
@@ -480,7 +514,7 @@ export default function PageNumberToolPage({
                 ? <><Loader2 size={15} className="spin" /> Adding page numbers {pct}%</>
                 : state === 'done'
                 ? <><CheckCircle size={15} /> Downloaded!</>
-                : <><Download size={14} /> Download with Page Numbers</>}
+                : <><Download size={14} /> {files.length > 1 ? `Download ${files.length} PDFs (.zip)` : 'Download with Page Numbers'}</>}
             </button>
           </div>
 
