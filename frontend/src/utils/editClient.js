@@ -570,8 +570,18 @@ export async function clientStamp(file, o, onProgress) {
 }
 
 /* ======================================================================
- * 8. SIGN -- sigs: [{ page(1-based), x, y, w, h (visual points, top-left origin), dataUrl }]
+ * 8. SIGN -- sigs: [{ page(1-based), x, y, w, h, dataUrl }] or normalized [{ norm:true, rule:'first'|'last'|'all'|'page', page?, nx, ny, nw, nh, dataUrl }]
  * ==================================================================== */
+export function resolveSignPages(rule, page, totalPages) {
+  if (totalPages <= 0) return []
+  if (!rule || rule === 'page') return [Math.min(Math.max(1, page || 1), totalPages) - 1]
+  const out = []
+  for (let n = 1; n <= totalPages; n++) {
+    if (pageSelected(n, totalPages, rule)) out.push(n - 1)
+  }
+  return out
+}
+
 export async function clientSign(file, sigs, onProgress) {
   if (!sigs?.length) throw new Error('Add at least one signature.')
   const doc = await loadDoc(file)
@@ -579,9 +589,19 @@ export async function clientSign(file, sigs, onProgress) {
   const embedded = new Map()
   for (let i = 0; i < sigs.length; i++) {
     const s = sigs[i]
-    const page = pages[Math.min(Math.max(1, s.page), pages.length) - 1]
+    const targets = resolveSignPages(s.rule, s.page, pages.length)
+    if (!targets.length) throw new Error(`Page "${s.rule}" does not exist in this ${pages.length}-page PDF.`)
     if (!embedded.has(s.dataUrl)) embedded.set(s.dataUrl, await dataUrlImage(doc, s.dataUrl))
-    placeImage(page, geom(page), embedded.get(s.dataUrl).img, s.x, s.y, s.w, s.h, 1)
+    const img = embedded.get(s.dataUrl).img
+    for (const pi of targets) {
+      const page = pages[pi]
+      const g = geom(page)
+      const x = s.norm ? s.nx * g.vw : s.x
+      const y = s.norm ? s.ny * g.vh : s.y
+      const w = s.norm ? s.nw * g.vw : s.w
+      const h = s.norm ? s.nh * g.vh : s.h
+      placeImage(page, g, img, x, y, w, h, 1)
+    }
     onProgress?.({ done: i + 1, total: sigs.length })
   }
   return finish(doc)

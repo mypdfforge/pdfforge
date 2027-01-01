@@ -8,12 +8,11 @@ import {
   ChevronLeft, ChevronRight, Download, Check, Lock, Plus,
   FileText, X, Maximize2,
 } from 'lucide-react'
-import { clientSign } from '../utils/editClient'
+import { clientSign, pageSelected } from '../utils/editClient'
 import { downloadBlob } from '../utils/api'
+import { runSimpleBatch } from '../utils/batchClient'
+import { SimpleFileList, DOC_COLORS } from '../components/BatchWorkspace'
 import { getThumbnailsProgressive, getFullResPage } from '../utils/thumbCache'
-
-// Must match scale used in thumbCache.js renderPage()
-const THUMB_SCALE = 0.3
 
 const HANDWRITING_FONTS = [
   { name:'Dancing Script', css:"'Dancing Script', cursive",  url:'https://fonts.googleapis.com/css2?family=Dancing+Script:wght@700&display=swap' },
@@ -187,25 +186,36 @@ function UploadTab({ onSig, ink }) {
   )
 }
 
+let sgSeq = 0
+
 // ── Main ──────────────────────────────────────────────────────────────────────
 export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme, onGoHome, showCategories, activeCategory, onCategoryChange, search, onSearch }) {
-  const [file,       setFile]      = useState(null)
+  const [files,      setFiles]     = useState([])
+  const [activeId,   setActiveId]  = useState(null)
   const [pages,      setPages]     = useState([])   // [{page, img, width, height}]
   const [activePage, setActivePage]= useState(1)
   const [loading,    setLoading]   = useState(false)
   const [tab,        setTab]       = useState('draw')
   const [sigData,    setSigData]   = useState(null)
+  const [rangePreset, setRangePreset] = useState('last') // 'this' | 'first' | 'last' | 'all' | 'custom'
+  const [customRange, setCustomRange] = useState('')
+  const placeRule = rangePreset === 'this' ? String(activePage) : rangePreset === 'custom' ? (customRange.trim() || 'last') : rangePreset
+  const placeLabel = rangePreset === 'all' ? 'All Pages' : rangePreset === 'first' ? 'First Page' : rangePreset === 'last' ? 'Last Page' : rangePreset === 'this' ? `Page ${activePage}` : `Pages ${placeRule}`
+  const sigLabel = (r) => r === 'all' ? 'All' : r === 'first' ? 'First' : r === 'last' ? 'Last' : /^\d+$/.test(r) ? `Page ${r}` : `Pages ${r}`
   const [status,     setStatus]    = useState('idle')
   const [errMsg,     setErrMsg]    = useState('')
   const [pct, setPct] = useState(0)
 
-  // sigsByPage: { pageNum: [{id, sigData, x, y, w, h, locked}] }
-  // x/y/w/h in display pixels relative to the rendered <img>
-  const [sigsByPage, setSigsByPage] = useState({})
-  const [hiResImg,   setHiResImg]   = useState(null)
+  // Normalized 0–1 coordinates + per-signature target rule (works across mixed page sizes)
+  const [sigs,       setSigs]      = useState([]) // [{ id, sigData, nx, ny, nw, nh, locked, rule }]
+  const [hiResImg,   setHiResImg]  = useState(null)
 
   const activeOp = useRef(null)
   const imgRef   = useRef(null)
+  const stopRef  = useRef(false)
+
+  const activeItem = files.find(x => x.id === activeId) || files[0] || null
+  const file = activeItem?.file || null
 
   const TABS = [
     { id:'draw',   label:'Draw',   icon:<PenTool size={11}/> },
@@ -213,16 +223,15 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
     { id:'upload', label:'Upload', icon:<ImageIcon size={11}/> },
   ]
 
-  // ── Load PDF ───────────────────────────────────────────────────────────────
-  const onDrop = useCallback(async accepted => {
-    const f=accepted[0]; setFile(f); setErrMsg(''); setLoading(true); setPages([]); setSigsByPage({})
-    let first=true
-    await getThumbnailsProgressive(f, thumb => {
-      if (first) { setLoading(false); first=false }
-      if (thumb.img) setPages(prev=>[...prev,thumb])
-    }, 8).catch(()=>setLoading(false))
+  // ── Load PDFs ──────────────────────────────────────────────────────────────
+  const onDrop = useCallback(accepted => {
+    if (!accepted?.length) return
+    const items = accepted.map(f => { const id = `sg${++sgSeq}`; return { id, file: f, color: DOC_COLORS[(sgSeq - 1) % DOC_COLORS.length] } })
+    setFiles(prev => [...prev, ...items])
+    setActiveId(prev => prev || items[0].id)
+    setErrMsg('')
   }, [])
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, accept:{'application/pdf':['.pdf']}, maxFiles:1 })
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, accept:{'application/pdf':['.pdf']} })
   const seededRef = useRef(false)
   useEffect(() => {
     if (!seededRef.current && initialFiles?.length) {
@@ -231,7 +240,48 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
     }
   }, [initialFiles, onDrop])
 
+  const selectFile = (id) => {
+    setActivePage(1)
+    if (id !== activeItem?.id) setActiveId(id)
+  }
+  const removeFile = (id) => {
+    const next = files.filter(x => x.id !== id)
+    setFiles(next)
+    if (id === activeItem?.id) { setActiveId(next[0]?.id ?? null); setActivePage(1) }
+    if (!next.length) { setSigData(null); setSigs([]) }
+  }
+
+  useEffect(() => {
+    if (!file) { setPages([]); setLoading(false); return }
+    let off = false
+    setPages([]); setHiResImg(null); setLoading(true)
+    let first = true
+    getThumbnailsProgressive(file, thumb => {
+      if (off) return
+      if (first) { setLoading(false); first = false }
+      if (thumb.img) setPages(prev => [...prev, thumb])
+    }, 8).catch(() => { if (!off) setLoading(false) })
+    return () => { off = true }
+  }, [file])
+
   const activeThumb = pages.find(p=>p.page===activePage)
+  const visibleSigs = pages.length > 0 ? sigs.filter(s => pageSelected(activePage, pages.length, s.rule)) : []
+
+  const jumpToRule = (r) => {
+    if (!pages.length) return
+    if (r === 'first') setActivePage(1)
+    else if (r === 'last') setActivePage(pages.length)
+    else if (/^\d+$/.test(r)) setActivePage(Math.min(Math.max(1, Number(r)), pages.length))
+    else if (!pageSelected(activePage, pages.length, r)) {
+      const hit = pages.find(p => pageSelected(p.page, pages.length, r))
+      if (hit) setActivePage(hit.page)
+    }
+  }
+  const selectPreset = (preset) => {
+    setRangePreset(preset)
+    setCustomRange('')
+    if (preset === 'first' || preset === 'last') jumpToRule(preset)
+  }
 
   useEffect(() => {
     setHiResImg(null)
@@ -241,95 +291,88 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
     return () => { off = true }
   }, [file, activePage])
 
-  // ── Place new sig on current page ─────────────────────────────────────────
+  // ── Place new normalized sig pinned to the current rule / active page ──────
   const placeSignature = () => {
     if (!sigData || !imgRef.current) return
     const el = imgRef.current
-    const w  = Math.round(el.offsetWidth * 0.28)
-    const h  = Math.round(w * 0.35)
-    const x  = Math.round((el.offsetWidth  - w) / 2)
-    const y  = Math.round((el.offsetHeight - h) * 0.75)
-    const id = `sig-${Date.now()}`
-    setSigsByPage(prev => ({
-      ...prev,
-      [activePage]: [...(prev[activePage]||[]), { id, sigData, x, y, w, h, locked:false }],
+    if (!el.offsetWidth || !el.offsetHeight) return
+    if (rangePreset !== 'this' && pages.length > 0 && !pageSelected(activePage, pages.length, placeRule)) jumpToRule(placeRule)
+    const nw = 0.28
+    const nh = Math.min(0.25, (nw * el.offsetWidth * 0.35) / el.offsetHeight)
+    const nx = (1 - nw) / 2
+    const ny = (1 - nh) * 0.75
+    const id = `sig-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    setSigs(prev => [...prev, { id, sigData, nx, ny, nw, nh, locked: false, rule: placeRule }])
+  }
+
+  // ── Drag / resize (normalized 0–1 coords) ──────────────────────────────────
+  const onMouseMove = e => {
+    const op = activeOp.current; if (!op || !imgRef.current) return
+    const el = imgRef.current
+    if (!el.offsetWidth || !el.offsetHeight) return
+    const dx = e.clientX - op.startMx, dy = e.clientY - op.startMy
+    setSigs(prev => prev.map(s => {
+      if (s.id !== op.sigId || s.locked) return s
+      if (op.op === 'move') {
+        return {
+          ...s,
+          nx: Math.max(0, Math.min(1 - s.nw, op.startNx + dx / el.offsetWidth)),
+          ny: Math.max(0, Math.min(1 - s.nh, op.startNy + dy / el.offsetHeight)),
+        }
+      }
+      if (op.op === 'resize') {
+        const nw = Math.max(50 / el.offsetWidth, Math.min(1 - s.nx, op.startNw + dx / el.offsetWidth))
+        const nh = Math.max(18 / el.offsetHeight, Math.min(1 - s.ny, op.startNh + (dx * 0.35) / el.offsetHeight))
+        return { ...s, nw, nh }
+      }
+      return s
     }))
   }
-
-  // ── Drag / resize ─────────────────────────────────────────────────────────
-  const onMouseMove = e => {
-    const op=activeOp.current; if (!op||!imgRef.current) return
-    const dx=e.clientX-op.startMx, dy=e.clientY-op.startMy
-    const el=imgRef.current
-    setSigsByPage(prev => {
-      const sigs=(prev[op.pageNum]||[]).map(s => {
-        if (s.id!==op.sigId||s.locked) return s
-        if (op.op==='move') {
-          return {...s, x:Math.max(0,Math.min(el.offsetWidth-s.w,  op.startX+dx)),
-                        y:Math.max(0,Math.min(el.offsetHeight-s.h, op.startY+dy))}
-        }
-        if (op.op==='resize') {
-          return {...s, w:Math.max(50,op.startW+dx), h:Math.max(18,op.startH+Math.round(dx*0.35))}
-        }
-        return s
-      })
-      return {...prev,[op.pageNum]:sigs}
-    })
+  const onMouseUp   = () => { activeOp.current = null }
+  const startMove   = (e, id, nx, ny) => {
+    if (e.target.closest?.('button')) return // let Done / Delete buttons receive click
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+    activeOp.current = { sigId: id, op: 'move', startMx: e.clientX, startMy: e.clientY, startNx: nx, startNy: ny }
+    e.preventDefault()
   }
-  const onMouseUp   = () => { activeOp.current=null }
-  const startMove   = (e,pg,id,x,y) => { e.currentTarget.setPointerCapture?.(e.pointerId); activeOp.current={pageNum:pg,sigId:id,op:'move',  startMx:e.clientX,startMy:e.clientY,startX:x,startY:y}; e.preventDefault() }
-  const startResize = (e,pg,id,w,h) => { e.currentTarget.setPointerCapture?.(e.pointerId); activeOp.current={pageNum:pg,sigId:id,op:'resize',startMx:e.clientX,startMy:e.clientY,startW:w,startH:h};  e.stopPropagation(); e.preventDefault() }
+  const startResize = (e, id, nw, nh) => {
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+    activeOp.current = { sigId: id, op: 'resize', startMx: e.clientX, startMy: e.clientY, startNw: nw, startNh: nh }
+    e.stopPropagation(); e.preventDefault()
+  }
 
-  const lockSig   = (pg,id) => setSigsByPage(p=>({...p,[pg]:(p[pg]||[]).map(s=>s.id===id?{...s,locked:true}:s)}))
-  const unlockSig = (pg,id) => setSigsByPage(p=>({...p,[pg]:(p[pg]||[]).map(s=>s.id===id?{...s,locked:false}:s)}))
-  const deleteSig = (pg,id) => setSigsByPage(p=>({...p,[pg]:(p[pg]||[]).filter(s=>s.id!==id)}))
+  const lockSig   = (id) => setSigs(p => p.map(s => s.id === id ? { ...s, locked: true } : s))
+  const unlockSig = (id) => setSigs(p => p.map(s => s.id === id ? { ...s, locked: false } : s))
+  const deleteSig = (id) => setSigs(p => p.filter(s => s.id !== id))
 
-  const totalLocked = Object.values(sigsByPage).flat().filter(s=>s.locked).length
+  const lockedSigs = sigs.filter(s => s.locked)
+  const totalLocked = lockedSigs.length
 
-  // ── Download — chains one backend call per signature ──────────────────────
-  // COORDINATE MATH:
-  //   thumbCache renders at scale=0.3  →  thumb.width = pdf_pts * 0.3
-  //   pdf_x = (display_x / img.offsetWidth) * thumb.width / 0.3
-  //   PyMuPDF uses top-left origin same as browser — NO Y-flip needed.
+  // ── Download (sequential batch, 1 PDF = signed.pdf, 2+ = signed_files.zip) ──
   const apply = async () => {
-    // Sort by page number so chaining applies sigs in order (page 1 → 2 → 3 etc.)
-    const allSigs = Object.entries(sigsByPage)
-      .flatMap(([pg,sigs]) => sigs.filter(s=>s.locked).map(s=>({...s,page:Number(pg)})))
-      .sort((a,b) => a.page - b.page)
-    if (!file||allSigs.length===0) { setErrMsg('Lock at least one signature first.'); return }
+    if (!files.length || !totalLocked) { setErrMsg('Lock at least one signature first.'); return }
+    stopRef.current = false
     setStatus('loading'); setErrMsg(''); setPct(0)
     try {
-      // Measure display size ONCE from the live img element.
-      // All pages share the same container width so the ratio is the same for every page.
-      // Bug fix: previously only the ACTIVE page got the correct ratio; all other pages
-      // fell back to thumb.width/thumb.width = 1, giving wrong coords (too small/wrong pos).
-      const refDispW = imgRef.current ? imgRef.current.offsetWidth  : null
-      const refDispH = imgRef.current ? imgRef.current.offsetHeight : null
-
-      const sigList = []
-      for (const sig of allSigs) {
-        const thumb = pages.find(p=>p.page===sig.page)
-        if (!thumb) continue
-
-        // Use the measured display size; if imgRef is unavailable use thumb dimensions
-        // (both give ratio=1 which is correct since thumb coords === display coords then)
-        const dispW = refDispW || thumb.width
-        const dispH = refDispH
-          ? refDispH * (thumb.height / (pages.find(p=>p.page===activePage)?.height || thumb.height))
-          : thumb.height
-
-        const rX     = thumb.width  / dispW   // thumb-px per display-px
-        const rY     = thumb.height / dispH
-        const pdfX   = Math.round((sig.x * rX) / THUMB_SCALE)
-        const pdfY   = Math.round((sig.y * rY) / THUMB_SCALE)
-        const pdfW   = Math.round((sig.w * rX) / THUMB_SCALE)
-        const pdfH   = Math.round((sig.h * rY) / THUMB_SCALE)
-        sigList.push({ page: sig.page, x: pdfX, y: pdfY, w: pdfW, h: pdfH, dataUrl: sig.sigData })
-      }
-      const res = await clientSign(file, sigList, p => setPct(Math.round(p.done / p.total * 100)))
-      downloadBlob(res.data,'signed.pdf')
-      setStatus('done'); setTimeout(()=>setStatus('idle'),3000)
-    } catch(e) { setErrMsg(e.response?.data?.detail||e.message||'Sign failed'); setStatus('idle') }
+      const payload = lockedSigs.map(s => ({
+        norm: true, rule: s.rule, nx: s.nx, ny: s.ny, nw: s.nw, nh: s.nh, dataUrl: s.sigData,
+      }))
+      const rawFiles = files.map(x => x.file)
+      const isBatch = rawFiles.length > 1
+      const res = await runSimpleBatch(
+        rawFiles,
+        (f, p) => clientSign(f, payload, p),
+        'signed',
+        (p) => setPct(Math.round((p.done / Math.max(1, p.total)) * 100)),
+        { shouldCancel: () => stopRef.current },
+      )
+      downloadBlob(res.data, isBatch ? 'signed_files.zip' : 'signed.pdf')
+      if (res.errors?.length) setErrMsg(`${res.errors.length} file(s) failed: ${res.errors.join('; ')}`)
+      setStatus('done'); setTimeout(() => setStatus('idle'), 3000)
+    } catch (e) {
+      if (e?.message !== 'cancelled') setErrMsg(e.response?.data?.detail || e.message || 'Sign failed')
+      setStatus('idle')
+    }
   }
 
   const ink = dark ? '#FFFFFF' : 'var(--text)'
@@ -347,6 +390,7 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
           getRootProps={getRootProps}
           getInputProps={getInputProps}
           isDragActive={isDragActive}
+          subtitle="or click to browse — multiple PDFs supported"
           icon={<PenTool size={22} aria-hidden="true"/>}
         />
       ) : (
@@ -356,13 +400,25 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
           {/* ━━ Panel 1: Settings (312px, 8px grid) — scrolls independently ━━ */}
           <div className="tp-controls-panel" style={{ width:'clamp(312px, 28vw, 400px)', flexShrink:0, borderRight:'1px solid var(--border)', overflowY:'auto', padding:'16px', display:'flex', flexDirection:'column', gap:'16px', background:'var(--bg2)' }}>
 
-            {/* File chip */}
-            <div style={{ background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', display:'flex', alignItems:'center', justifyContent:'space-between', gap:'8px' }}>
-              <span style={{ display:'flex', alignItems:'center', gap:'8px', fontSize:'12px', fontWeight:500, color:ink, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
-                <FileText size={14} color="var(--brand)" style={{ flexShrink:0 }} />
-                <span style={{ overflow:'hidden', textOverflow:'ellipsis' }}>{file.name}</span>
-              </span>
-              <button onClick={()=>{setFile(null);setPages([]);setSigData(null);setSigsByPage({})}} style={{ background:'none', border:'none', color:ink, cursor:'pointer', padding:'4px', borderRadius:'6px', display:'flex', alignItems:'center', flexShrink:0 }} aria-label="Remove file"><X size={14}/></button>
+            <SimpleFileList files={files} activeId={activeItem?.id} onSelect={selectFile} onRemove={removeFile}
+              getRootProps={getRootProps} getInputProps={getInputProps} isDragActive={isDragActive} ink={ink} />
+
+            {/* Apply to Pages rule */}
+            <div style={{ borderTop:'1px solid var(--border)', borderBottom:'1px solid var(--border)', padding:'14px 0', display:'flex', flexDirection:'column', gap:'8px' }}>
+              <p style={{ fontSize:'12px', fontWeight:700, letterSpacing:'.04em', color:ink, margin:0 }}>Apply to Pages</p>
+              <div style={{ display:'flex', gap:'6px', flexWrap:'wrap' }}>
+                {[['this','This page'],['first','First'],['last','Last'],['all','All']].map(([v, l]) => {
+                  const active = rangePreset === v
+                  return (
+                    <button key={v} type="button" aria-pressed={active} onClick={() => selectPreset(v)}
+                      style={{ flex:1, height:'32px', padding:'0 6px', fontSize:'11px', fontWeight:active?700:600, borderRadius:'6px', border:`1px solid ${active?'var(--accent)':'var(--border)'}`, background:active?'var(--accent)':'var(--bg3)', color:active?'var(--ink-on-accent)':ink, cursor:'pointer', whiteSpace:'nowrap' }}>
+                      {l}
+                    </button>
+                  )
+                })}
+              </div>
+              <input value={customRange} onChange={e => { setCustomRange(e.target.value); setRangePreset(e.target.value.trim() ? 'custom' : 'last') }} placeholder="e.g. 2, 4-5"
+                style={{ background:'var(--bg3)', color:ink, border:'1px solid var(--border)', borderRadius:'6px', padding:'8px 12px', fontSize:'12px', outline:'none', width:'100%', boxSizing:'border-box' }}/>
             </div>
 
             {/* Signature creator */}
@@ -389,9 +445,9 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
                   <button onClick={()=>setSigData(null)} style={{ background:'none', border:'none', color:ink, cursor:'pointer', fontSize:'14px', borderRadius:'6px', padding:'2px 6px' }}>×</button>
                 </div>
                 <img src={sigData} alt="sig" style={{ maxHeight:'36px', objectFit:'contain', background:'var(--paper)', borderRadius:'6px', padding:'4px' }}/>
-                <button onClick={placeSignature}
+                <button type="button" onClick={placeSignature}
                   style={{ height:'38px', display:'flex', alignItems:'center', justifyContent:'center', gap:'6px', padding:'0 12px', borderRadius:'6px', border:'none', background:'var(--brand)', color:'var(--ink-on-accent)', fontWeight:700, fontSize:'12px', cursor:'pointer', whiteSpace:'nowrap' }}>
-                  <Plus size={14}/> Place on Page {activePage}
+                  <Plus size={14}/> Place on {placeLabel}
                 </button>
                 <p style={{ fontSize:'11px', color:ink, margin:0, lineHeight:1.4 }}>Drag to position, resize corner, then click Done to lock</p>
               </div>
@@ -403,18 +459,16 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
                 <p style={{ fontSize:'12px', fontWeight:700, letterSpacing:'.04em', color:'var(--green)', margin:0 }}>
                   ✓ {totalLocked} Signature{totalLocked!==1?'s':''} Saved
                 </p>
-                {Object.entries(sigsByPage).flatMap(([pg,sigs])=>
-                  sigs.filter(s=>s.locked).map(s=>(
-                    <div key={s.id} style={{ display:'flex', alignItems:'center', gap:'8px', fontSize:'12px', color:ink }}>
-                      <Lock size={11} color="var(--green)"/>
-                      <span style={{ flex:1 }}>Page {pg}</span>
-                      <button onClick={()=>{setActivePage(Number(pg));unlockSig(Number(pg),s.id)}}
-                        style={{ fontSize:'11px', fontWeight:600, background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'6px', color:ink, cursor:'pointer', padding:'4px 8px' }}>Edit</button>
-                      <button onClick={()=>deleteSig(Number(pg),s.id)}
-                        style={{ fontSize:'11px', fontWeight:600, background:'none', border:'1px solid rgba(229,83,75,0.4)', borderRadius:'6px', color:'var(--red)', cursor:'pointer', padding:'4px 8px' }}>×</button>
-                    </div>
-                  ))
-                )}
+                {lockedSigs.map((s, idx) => (
+                  <div key={s.id} style={{ display:'flex', alignItems:'center', gap:'8px', fontSize:'12px', color:ink }}>
+                    <Lock size={11} color="var(--green)"/>
+                    <span style={{ flex:1 }}>Sig {idx + 1} · {sigLabel(s.rule)}</span>
+                    <button type="button" onClick={() => { jumpToRule(s.rule); unlockSig(s.id) }}
+                      style={{ fontSize:'11px', fontWeight:600, background:'var(--bg3)', border:'1px solid var(--border)', borderRadius:'6px', color:ink, cursor:'pointer', padding:'4px 8px' }}>Edit</button>
+                    <button type="button" onClick={() => deleteSig(s.id)}
+                      style={{ fontSize:'11px', fontWeight:600, background:'none', border:'1px solid rgba(229,83,75,0.4)', borderRadius:'6px', color:'var(--red)', cursor:'pointer', padding:'4px 8px' }}>×</button>
+                  </div>
+                ))}
               </div>
             )}
 
@@ -422,11 +476,11 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
             <div style={{ borderTop:'1px solid var(--border)', paddingTop:'16px' }}>
               <p style={{ fontSize:'12px', fontWeight:700, letterSpacing:'.04em', color:ink, margin:'0 0 8px' }}>Steps</p>
               <ol style={{ fontSize:'11px', color:ink, paddingLeft:'16px', margin:0, lineHeight:1.8 }}>
+                <li>Pick <strong style={{ color:'var(--brand)' }}>This / First / Last / All</strong> or custom range</li>
                 <li>Draw / type / upload signature</li>
-                <li>Click <strong style={{ color:'var(--brand)' }}>Place on Page N</strong></li>
+                <li>Click <strong style={{ color:'var(--brand)' }}>Place</strong></li>
                 <li>Drag to position · resize corner</li>
                 <li>Click <strong style={{ color:'var(--green)' }}>✓ Done</strong> to lock</li>
-                <li>Repeat for more sigs / pages</li>
                 <li>Download when finished</li>
               </ol>
             </div>
@@ -436,20 +490,26 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
                 <AlertCircle size={12} style={{ flexShrink:0, marginTop:'1px' }}/> {errMsg}
               </div>
             )}
-            <button onClick={apply} disabled={status==='loading'}
+            <button type="button" onClick={apply} disabled={!files.length || status==='loading' || !totalLocked}
               style={{ width:'100%', height:'42px', flexShrink:0, marginTop:'auto',
                 display:'flex', alignItems:'center', justifyContent:'center', gap:'8px',
                 borderRadius:'6px', border:'none',
                 background: status==='done'?'var(--green)':status==='loading'?'var(--bg3)':totalLocked>0?'var(--brand)':'var(--bg3)',
-                color: 'var(--ink-on-accent)',
+                color: status==='loading' || !totalLocked ? 'var(--text3)' : 'var(--ink-on-accent)',
                 fontWeight:700, fontSize:'13px',
-                cursor: totalLocked===0?'not-allowed':'pointer',
-                transition:'background 0.2s, opacity 0.2s', opacity:totalLocked===0?0.5:1, whiteSpace:'nowrap' }}>
+                cursor: (!files.length || !totalLocked || status==='loading')?'not-allowed':'pointer',
+                transition:'background 0.2s, opacity 0.2s', whiteSpace:'nowrap' }}>
               {status==='loading' ? <><Loader2 size={14} className="spin"/> Signing {pct}%</>
                 : status==='done' ? <><CheckCircle size={14}/> Downloaded!</>
-                : totalLocked > 0 ? <><Download size={14}/> Download ({totalLocked} sig{totalLocked!==1?'s':''})</>
+                : totalLocked > 0 ? <><Download size={14}/> {files.length > 1 ? `Sign ${files.length} PDFs (.zip)` : `Download (${totalLocked} sig${totalLocked!==1?'s':''})`}</>
                 : <><Download size={14}/> Lock a signature first</>}
             </button>
+            {status==='loading' && files.length > 1 && (
+              <button type="button" onClick={() => { stopRef.current = true }}
+                style={{ width:'100%', height:'34px', flexShrink:0, borderRadius:'6px', border:'1px solid var(--border)', background:'var(--bg3)', color:'var(--text2)', fontSize:'12px', fontWeight:600, cursor:'pointer' }}>
+                Cancel Batch
+              </button>
+            )}
           </div>
 
           {/* ━━ Panel 2: Thumbnail strip (168px) — scrolls independently ━━ */}
@@ -458,7 +518,7 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
               Pages {loading && <Loader2 size={11} className="spin"/>}
             </div>
             {pages.map(p => {
-              const sigCount = (sigsByPage[p.page]||[]).filter(s=>s.locked).length
+              const sigCount = lockedSigs.filter(s => pageSelected(p.page, pages.length, s.rule)).length
               const active = activePage===p.page
               return (
                 <div key={p.page} onClick={()=>setActivePage(p.page)}
@@ -483,13 +543,13 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
             {/* Workspace header */}
             <div className="tp-preview-head" style={{ padding:'8px 16px', borderBottom:'1px solid var(--border)', background:'var(--bg2)', display:'flex', alignItems:'center', gap:'12px', flexShrink:0 }}>
               <span style={{ fontSize:'13px', color:ink, fontWeight:600 }}>Page {activePage} of {pages.length}</span>
-              {(sigsByPage[activePage]||[]).length > 0 && (
+              {visibleSigs.length > 0 && (
                 <span style={{ fontSize:'12px', color:'var(--brand)', fontWeight:600 }}>
-                  {(sigsByPage[activePage]||[]).length} sig{(sigsByPage[activePage]||[]).length!==1?'s':''} on this page
+                  {visibleSigs.length} sig{visibleSigs.length!==1?'s':''} applied here
                 </span>
               )}
-              {sigData && (sigsByPage[activePage]||[]).length===0 && (
-                <span style={{ fontSize:'12px', color:ink }}>Click “Place on Page” to add a signature</span>
+              {sigData && visibleSigs.length===0 && (
+                <span style={{ fontSize:'12px', color:ink }}>Click “Place on {placeLabel}”</span>
               )}
               <div style={{ display:'flex', gap:'8px', marginLeft:'auto' }}>
                 <button aria-label="Previous page" onClick={()=>setActivePage(p=>Math.max(1,p-1))} disabled={activePage<=1}
@@ -515,50 +575,51 @@ export default function SignPDFPage({ onBack, initialFiles, dark, onToggleTheme,
                   <p style={{ fontSize:'13px', color:ink }}>Loading pages…</p>
                 </div>
               ) : (
-                <div style={{ position:'relative', display:'inline-block', maxWidth:'560px', width:'100%' }}>
-                  <p style={{ fontSize:'12px', color:ink, marginBottom:'12px', textAlign:'center', fontWeight:500 }}>
-                    {(sigsByPage[activePage]||[]).filter(s=>!s.locked).length > 0
-                      ? 'Drag sigs to position, corner to resize, Done to lock'
-                      : 'Use the signature panel to create and place a signature'}
-                  </p>
-                  <div style={{ position:'relative', display:'inline-block', width:'100%' }}>
-                    {/* Page image — constrained to fit screen */}
+                <div style={{ display:'flex', flexDirection:'column', alignItems:'center', width:'100%' }}>
+                  {visibleSigs.some(s => !s.locked) && (
+                    <p style={{ fontSize:'12px', color:ink, marginBottom:'12px', textAlign:'center', fontWeight:500 }}>
+                      Drag sigs to position, corner to resize, Done to lock
+                    </p>
+                  )}
+                  <div style={{ position:'relative', display:'inline-block', lineHeight:0 }}>
+                    {/* Page image — natural aspect ratio so DOM box matches PDF page 1:1 (no letterboxing) */}
                     <img
                       ref={imgRef}
                       src={hiResImg || activeThumb.img}
                       alt={`Page ${activePage}`}
-                      style={{ width:'100%', maxHeight:'calc(100vh - 175px)', objectFit:'contain', display:'block', boxShadow:'var(--shadow-page)', borderRadius:'6px', background:'var(--paper)' }}
+                      draggable={false}
+                      style={{ maxWidth:'560px', maxHeight:'calc(100vh - 175px)', width:'auto', height:'auto', display:'block', boxShadow:'var(--shadow-page)', borderRadius:'6px', background:'var(--paper)' }}
                     />
 
-                    {/* Render all sigs on this page */}
-                    {(sigsByPage[activePage]||[]).map(sig => (
+                    {/* Render normalized sigs whose target rule includes this page */}
+                    {visibleSigs.map(sig => (
                       <div key={sig.id}
-                        onPointerDown={sig.locked ? undefined : e=>startMove(e,activePage,sig.id,sig.x,sig.y)}
-                        style={{ position:'absolute', left:sig.x, top:sig.y, width:sig.w, height:sig.h,
+                        onPointerDown={sig.locked ? undefined : e => startMove(e, sig.id, sig.nx, sig.ny)}
+                        style={{ position:'absolute', left:`${sig.nx * 100}%`, top:`${sig.ny * 100}%`, width:`${sig.nw * 100}%`, height:`${sig.nh * 100}%`,
                           cursor:sig.locked?'default':'move', touchAction:sig.locked?'auto':'none',
                           border:`2px dashed ${sig.locked?'var(--green)':'var(--brand)'}`,
-                          borderRadius:'4px', overflow:'visible' }}>
+                          borderRadius:'4px', overflow:'visible', lineHeight:'normal' }}>
 
-                        <img src={sig.sigData} alt="sig"
+                        <img src={sig.sigData} alt="sig" draggable={false}
                           style={{ width:'100%', height:'100%', objectFit:'contain', background:'rgba(255,255,255,0.9)', borderRadius:'2px', display:'block' }}/>
 
                         {/* Resize handle */}
                         {!sig.locked && (
-                          <div aria-label="Resize signature" onPointerDown={e=>startResize(e,activePage,sig.id,sig.w,sig.h)}
+                          <div aria-label="Resize signature" onPointerDown={e => startResize(e, sig.id, sig.nw, sig.nh)}
                             style={{ position:'absolute', bottom:-12, right:-12, width:28, height:28, background:'var(--brand)', borderRadius:'6px', cursor:'se-resize', touchAction:'none', border:'2px solid var(--ink-on-accent)', zIndex:2 }}/>
                         )}
 
-                        {/* ✓ Done button floats above sig box */}
+                        {/* ✓ Done button floats above sig box (stop pointerdown so parent doesn't capture pointer) */}
                         {!sig.locked && (
-                          <button onClick={()=>lockSig(activePage,sig.id)}
+                          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={() => lockSig(sig.id)}
                             style={{ position:'absolute', top:-30, left:'50%', transform:'translateX(-50%)', display:'flex', alignItems:'center', gap:'4px', padding:'4px 10px', borderRadius:'6px', border:'none', background:'var(--green)', color:'var(--ink-on-accent)', fontSize:'11px', fontWeight:700, cursor:'pointer', whiteSpace:'nowrap', boxShadow:'var(--shadow)', zIndex:10 }}>
                             <Check size={10}/> Done
                           </button>
                         )}
 
                         {/* Delete × button */}
-                        <button aria-label="Delete signature" onClick={()=>deleteSig(activePage,sig.id)}
-                          style={{ position:'absolute', top:-8, right:-8, width:16, height:16, borderRadius:'50%', background:'var(--red)', border:'2px solid var(--ink-on-accent)', color:'var(--ink-on-accent)', fontSize:'10px', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', zIndex:10 }}>
+                        <button type="button" aria-label="Delete signature" onPointerDown={e => e.stopPropagation()} onClick={() => deleteSig(sig.id)}
+                          style={{ position:'absolute', top:-8, right:-8, width:18, height:18, borderRadius:'50%', background:'var(--red)', border:'2px solid var(--ink-on-accent)', color:'var(--ink-on-accent)', fontSize:'11px', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', zIndex:10 }}>
                           ×
                         </button>
 
